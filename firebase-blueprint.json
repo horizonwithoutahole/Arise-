@@ -1,0 +1,245 @@
+{
+  "entities": {
+    "HunterProfile": {
+      "title": "HunterProfile",
+      "description": "Cross-device Solo Leveling player profile, XP, streak, penalty state, and unlocked badges.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "equippedTitle": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "avatarId": { "type": "string", "enum": ["shadow_monarch", "blood_knight", "light_hunter", "dai_hero", "vladilena_milize"] },
+        "hunterId": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^\\d{5}$" },
+        "totalXp": { "type": "number" },
+        "rewardPoints": { "type": "number" },
+        "currentStreak": { "type": "number" },
+        "longestStreak": { "type": "number" },
+        "lastActiveDate": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "lastRolloverDate": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "lastEvaluationDate": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "lastWeeklyEvalDate": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "lastMonthlyEvalMonth": { "type": "string", "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "monthStartSnapshot": { "type": "object" },
+        "tasksCompleted": { "type": "number" },
+        "goalsCompleted": { "type": "number" },
+        "penaltiesCleared": { "type": "number" },
+        "streakShields": { "type": "number" },
+        "unlockedBadgeIds": { "type": "array" },
+        "partnerTaskBank": { "type": "array", "description": "Up to 30 partner-assigned tasks, max 100 chars each." },
+        "penalty": { "type": "object" },
+        "dailyHistory": { "type": "object" },
+        "attributes": { "type": "object", "description": "Auto-leveling STR, AGI, VIT, INT, PER stats with flat 100 XP per level." },
+        "recentStatGains": { "type": "array", "description": "Capped list of up to 12 recent attribute XP gains." },
+        "notificationPrefs": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "equippedTitle",
+        "totalXp",
+        "rewardPoints",
+        "currentStreak",
+        "longestStreak",
+        "lastActiveDate",
+        "lastRolloverDate",
+        "tasksCompleted",
+        "goalsCompleted",
+        "penaltiesCleared",
+        "streakShields",
+        "unlockedBadgeIds",
+        "dailyHistory",
+        "notificationPrefs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Goal": {
+      "title": "Goal",
+      "description": "A user-defined personal goal broken down into daily steps.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": {
+          "type": "string",
+          "enum": ["Fitness", "Career", "Skill", "Mindset", "Finance", "Creative"]
+        },
+        "targetDays": { "type": "number" },
+        "completedSteps": { "type": "number" },
+        "totalSteps": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "category",
+        "targetDays",
+        "completedSteps",
+        "totalSteps",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyTask": {
+      "title": "DailyTask",
+      "description": "A daily quest step linked to a parent Goal or Penalty Recovery.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "goalId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "questType": { "type": "string", "enum": ["main", "side"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "difficulty": { "type": "string", "enum": ["E", "D", "C", "B", "A", "S"] },
+        "scheduledDate": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "completed": { "type": "boolean" },
+        "isRecoveryQuest": { "type": "boolean" },
+        "xpAwarded": { "type": "number" },
+        "rewardPointsAwarded": { "type": "number" },
+        "primaryStat": { "type": "string", "enum": ["STR", "AGI", "VIT", "INT", "PER"] },
+        "statXpAwarded": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "goalId",
+        "title",
+        "difficulty",
+        "scheduledDate",
+        "completed",
+        "isRecoveryQuest",
+        "xpAwarded",
+        "rewardPointsAwarded",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RewardItem": {
+      "title": "RewardItem",
+      "description": "A redeemable leisure activity or System buff purchasable with earned Reward Points.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 240 },
+        "cost": { "type": "number" },
+        "category": {
+          "type": "string",
+          "enum": ["Leisure", "Entertainment", "Social", "System Buff"]
+        },
+        "redeemedCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "description",
+        "cost",
+        "category",
+        "redeemedCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HunterCard": {
+      "title": "HunterCard",
+      "description": "Publicly shareable zero-PII snapshot of a Hunter's rank, level, streak, and badges.",
+      "type": "object",
+      "properties": {
+        "cardId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "equippedTitle": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "rank": { "type": "string", "enum": ["E", "D", "C", "B", "A", "S", "SS"] },
+        "level": { "type": "number" },
+        "totalXp": { "type": "number" },
+        "currentStreak": { "type": "number" },
+        "longestStreak": { "type": "number" },
+        "tasksCompleted": { "type": "number" },
+        "unlockedBadgeIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "cardId",
+        "ownerId",
+        "displayName",
+        "equippedTitle",
+        "rank",
+        "level",
+        "totalXp",
+        "currentStreak",
+        "longestStreak",
+        "tasksCompleted",
+        "unlockedBadgeIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SystemEvaluation": {
+      "title": "SystemEvaluation",
+      "description": "Persisted Weekly Evaluation or Monthly Status Window stats snapshot and System assessment.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["weekly", "monthly"] },
+        "periodKey": { "type": "string", "minLength": 7, "maxLength": 16 },
+        "generatedDate": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "bossQuestAdded": { "type": "boolean" },
+        "stats": { "type": "object" },
+        "aiResult": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "type",
+        "periodKey",
+        "generatedDate",
+        "bossQuestAdded",
+        "stats",
+        "aiResult",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/HunterProfile" },
+      "description": "Private hunter progression profile owned exclusively by userId."
+    },
+    "/users/{userId}/goals/{goalId}": {
+      "schema": { "$ref": "#/entities/Goal" },
+      "description": "Personal goals owned by userId."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/DailyTask" },
+      "description": "Daily quest steps belonging to a goal or recovery quest under userId."
+    },
+    "/users/{userId}/rewards/{rewardId}": {
+      "schema": { "$ref": "#/entities/RewardItem" },
+      "description": "Reward shop items redeemable with reward points under userId."
+    },
+    "/users/{userId}/evaluations/{evaluationId}": {
+      "schema": { "$ref": "#/entities/SystemEvaluation" },
+      "description": "Weekly and Monthly System evaluations and stats history under userId."
+    },
+    "/hunterCards/{cardId}": {
+      "schema": { "$ref": "#/entities/HunterCard" },
+      "description": "Zero-PII public shareable status card snapshots indexed by cardId."
+    }
+  }
+}

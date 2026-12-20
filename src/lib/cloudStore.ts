@@ -1,0 +1,1252 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from './firebase';
+import {
+  ATTRIBUTE_KEYS,
+  AttributeKey,
+  AvatarId,
+  createInitialAttributes,
+  DailyHistoryEntry,
+  DailyTask,
+  getHunterDisplayId,
+  getLevelProgress,
+  getLocalDateKey,
+  getRankFromXp,
+  Goal,
+  HunterProfile,
+  HunterRank,
+  inferPrimaryStat,
+  normalizeAttributes,
+  normalizeAvatarId,
+  QuestType,
+  RewardItem,
+  sanitizeRecentStatGains,
+  SystemEvaluationRecord,
+} from './systemEngine';
+
+export interface NotificationPrefs {
+  enabled: boolean;
+  reminderTime: string; // HH:MM
+  eodEnabled: boolean;
+  eodTime: string; // HH:MM
+}
+
+export interface CloudHunterProfile extends HunterProfile {
+  uid: string;
+  avatarId: AvatarId;
+  notificationPrefs: NotificationPrefs;
+}
+
+export interface PublicHunterCard {
+  cardId: string;
+  ownerId: string;
+  displayName: string;
+  equippedTitle: string;
+  avatarId?: AvatarId;
+  rank: HunterRank;
+  level: number;
+  totalXp: number;
+  currentStreak: number;
+  longestStreak: number;
+  tasksCompleted: number;
+  unlockedBadgeIds: string[];
+}
+
+export function sanitizeId(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100);
+  return cleaned || `item_${Date.now()}`;
+}
+
+export function makeId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return sanitizeId(`${prefix}_${Date.now()}_${rand}`);
+}
+
+export function pruneDailyHistory(
+  history: Record<string, DailyHistoryEntry>
+): Record<string, DailyHistoryEntry> {
+  const keys = Object.keys(history || {}).sort().slice(-60);
+  const pruned: Record<string, DailyHistoryEntry> = {};
+  for (const k of keys) {
+    pruned[k] = history[k];
+  }
+  return pruned;
+}
+
+export function buildDefaultRewards(ownerId: string): RewardItem[] {
+  return [
+    {
+      id: sanitizeId('reward_gaming_1h'),
+      title: '1 Hour Video Games',
+      description: 'Guilt-free gaming session after clearing your daily quests.',
+      cost: 60,
+      category: 'Entertainment',
+      redeemedCount: 0,
+    },
+    {
+      id: sanitizeId('reward_episode_night'),
+      title: '2 Anime / Show Episodes',
+      description: 'Relax with your favorite series without rushing.',
+      cost: 45,
+      category: 'Entertainment',
+      redeemedCount: 0,
+    },
+    {
+      id: sanitizeId('reward_going_out'),
+      title: 'Coffee or Going Out',
+      description: 'Grab specialty coffee, dessert, or meet friends outside.',
+      cost: 120,
+      category: 'Social',
+      redeemedCount: 0,
+    },
+    {
+      id: sanitizeId('reward_cheat_meal'),
+      title: 'Favorite Takeout Meal',
+      description: 'Treat yourself to a favorite meal you have been craving.',
+      cost: 150,
+      category: 'Leisure',
+      redeemedCount: 0,
+    },
+    {
+      id: sanitizeId('reward_streak_shield'),
+      title: 'Streak Shield Buff',
+      description: 'Protects your active streak and blocks 1 missed-day XP penalty.',
+      cost: 200,
+      category: 'System Buff',
+      redeemedCount: 0,
+    },
+  ];
+}
+
+export function createInitialProfile(uid: string, displayName: string): CloudHunterProfile {
+  const today = getLocalDateKey();
+  return {
+    uid,
+    displayName: (displayName || 'Hunter').trim().slice(0, 80) || 'Hunter',
+    equippedTitle: 'The Awakened',
+    avatarId: 'shadow_monarch',
+    hunterId: getHunterDisplayId(uid),
+    totalXp: 0,
+    rewardPoints: 40,
+    currentStreak: 0,
+    longestStreak: 0,
+    lastActiveDate: today,
+    lastRolloverDate: today,
+    lastEvaluationDate: undefined,
+    lastWeeklyEvalDate: undefined,
+    lastMonthlyEvalMonth: undefined,
+    monthStartSnapshot: {
+      monthKey: today.slice(0, 7),
+      level: 1,
+      rank: 'E',
+    },
+    tasksCompleted: 0,
+    goalsCompleted: 0,
+    penaltiesCleared: 0,
+    streakShields: 0,
+    unlockedBadgeIds: [],
+    partnerTaskBank: [],
+    penalty: null,
+    dailyHistory: {},
+    attributes: createInitialAttributes(),
+    recentStatGains: [],
+    notificationPrefs: {
+      enabled: true,
+      reminderTime: '18:00',
+      eodEnabled: true,
+      eodTime: '21:00',
+    },
+  };
+}
+
+export function sanitizePartnerTaskBank(items: unknown): string[] {
+  if (!Array.isArray(items)) return [];
+  return items
+    .map((item) => (typeof item === 'string' ? item.trim().slice(0, 100) : ''))
+    .filter((item) => item.length > 0)
+    .slice(0, 30);
+}
+
+export async function checkCloudProfileExists(uid: string): Promise<boolean> {
+  const path = `users/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid));
+    return snap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function ensureCloudUserInitialized(
+  uid: string,
+  displayName: string,
+  overrides?: {
+    avatarId?: AvatarId;
+    notificationPrefs?: NotificationPrefs;
+    seedFromLocal?: {
+      profile: CloudHunterProfile;
+      goals: Goal[];
+      tasks: DailyTask[];
+      rewards: RewardItem[];
+    };
+  }
+): Promise<void> {
+  const userPath = `users/${uid}`;
+  try {
+    const userRef = doc(db, 'users', uid);
+    const snap = await getDoc(userRef);
+    if (snap.exists()) return;
+
+    const today = getLocalDateKey();
+    const init = createInitialProfile(uid, displayName);
+    const localSeed = overrides?.seedFromLocal;
+    const lp = localSeed?.profile;
+
+    // 1. Commit user document FIRST so subcollection rules' exists(/users/{uid}) passes
+    await setDoc(userRef, {
+      uid: init.uid,
+      displayName: (lp?.displayName || init.displayName).trim().slice(0, 80) || 'Hunter',
+      equippedTitle: (lp?.equippedTitle || init.equippedTitle).trim().slice(0, 60) || 'The Awakened',
+      avatarId: normalizeAvatarId(overrides?.avatarId ?? lp?.avatarId ?? init.avatarId),
+      hunterId: getHunterDisplayId(uid, lp?.hunterId),
+      totalXp: Math.max(0, lp?.totalXp ?? init.totalXp),
+      rewardPoints: Math.max(0, lp?.rewardPoints ?? init.rewardPoints),
+      currentStreak: Math.max(0, lp?.currentStreak ?? init.currentStreak),
+      longestStreak: Math.max(0, lp?.longestStreak ?? init.longestStreak),
+      lastActiveDate: lp?.lastActiveDate || init.lastActiveDate,
+      lastRolloverDate: lp?.lastRolloverDate || init.lastRolloverDate,
+      lastEvaluationDate: lp?.lastEvaluationDate ?? null,
+      lastWeeklyEvalDate: lp?.lastWeeklyEvalDate ?? null,
+      lastMonthlyEvalMonth: lp?.lastMonthlyEvalMonth ?? null,
+      monthStartSnapshot: lp?.monthStartSnapshot ?? init.monthStartSnapshot ?? null,
+      tasksCompleted: Math.max(0, lp?.tasksCompleted ?? init.tasksCompleted),
+      goalsCompleted: Math.max(0, lp?.goalsCompleted ?? init.goalsCompleted),
+      penaltiesCleared: Math.max(0, lp?.penaltiesCleared ?? init.penaltiesCleared),
+      streakShields: Math.max(0, Math.min(99, lp?.streakShields ?? init.streakShields)),
+      unlockedBadgeIds: (lp?.unlockedBadgeIds ?? init.unlockedBadgeIds).slice(0, 30),
+      partnerTaskBank: sanitizePartnerTaskBank(lp?.partnerTaskBank),
+      penalty: lp?.penalty ?? null,
+      dailyHistory: pruneDailyHistory(lp?.dailyHistory ?? {}),
+      attributes: lp?.attributes ? normalizeAttributes(lp.attributes) : createInitialAttributes(),
+      recentStatGains: sanitizeRecentStatGains(lp?.recentStatGains),
+      notificationPrefs: overrides?.notificationPrefs ?? lp?.notificationPrefs ?? init.notificationPrefs,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    // 2. Commit goals BEFORE tasks so task rules' exists(/users/{uid}/goals/{goalId}) passes
+    const goalIdMap = new Map<string, string>();
+    if (localSeed && localSeed.goals.length > 0) {
+      const goalsBatch = writeBatch(db);
+      for (const g of localSeed.goals) {
+        const cleanGoalId = sanitizeId(g.id);
+        goalIdMap.set(g.id, cleanGoalId);
+        goalsBatch.set(doc(db, 'users', uid, 'goals', cleanGoalId), {
+          id: cleanGoalId,
+          ownerId: uid,
+          title: g.title.trim().slice(0, 120) || 'Goal',
+          category: g.category,
+          targetDays: Math.min(365, Math.max(1, Math.round(g.targetDays))),
+          completedSteps: Math.max(0, g.completedSteps),
+          totalSteps: Math.max(1, g.totalSteps),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await goalsBatch.commit();
+    } else {
+      const starterGoalId = sanitizeId('goal_strength_base');
+      goalIdMap.set('starter', starterGoalId);
+      await setDoc(doc(db, 'users', uid, 'goals', starterGoalId), {
+        id: starterGoalId,
+        ownerId: uid,
+        title: 'Daily Conditioning Protocol',
+        category: 'Fitness',
+        targetDays: 30,
+        completedSteps: 0,
+        totalSteps: 3,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    // 3. Commit tasks and rewards now that user & goals exist in Firestore (chunked under 500-op limit)
+    const childWrites: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
+    if (localSeed && localSeed.tasks.length > 0) {
+      for (const t of localSeed.tasks) {
+        const cleanTaskId = sanitizeId(t.id);
+        const qType: QuestType = t.questType ?? (t.goalId === 'side_quest' ? 'side' : 'main');
+        const mappedGoalId =
+          qType === 'side' ? 'side_quest' : goalIdMap.get(t.goalId) ?? sanitizeId(t.goalId);
+        childWrites.push((b) =>
+          b.set(doc(db, 'users', uid, 'tasks', cleanTaskId), {
+            id: cleanTaskId,
+            ownerId: uid,
+            goalId: mappedGoalId,
+            questType: qType,
+            title: t.title.trim().slice(0, 160) || 'Quest',
+            difficulty: t.difficulty,
+            scheduledDate: t.scheduledDate,
+            completed: Boolean(t.completed),
+            isRecoveryQuest: Boolean(t.isRecoveryQuest),
+            xpAwarded: Math.max(0, t.xpAwarded ?? 0),
+            rewardPointsAwarded: Math.max(0, t.rewardPointsAwarded ?? 0),
+            ...(t.primaryStat && ATTRIBUTE_KEYS.includes(t.primaryStat)
+              ? { primaryStat: t.primaryStat }
+              : {}),
+            ...(typeof t.statXpAwarded === 'number' && t.statXpAwarded >= 0
+              ? { statXpAwarded: Math.min(1000, Math.round(t.statXpAwarded)) }
+              : {}),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+    } else {
+      const starterGoalId = goalIdMap.get('starter') ?? sanitizeId('goal_strength_base');
+      const starterTasks: Array<{
+        id: string;
+        goalId: string;
+        questType: QuestType;
+        title: string;
+        difficulty: DailyTask['difficulty'];
+      }> = [
+        {
+          id: 'task_starter_hydrate',
+          goalId: starterGoalId,
+          questType: 'main',
+          title: 'Drink 1L water and stretch for 10 minutes',
+          difficulty: 'E',
+        },
+        {
+          id: 'task_starter_focus',
+          goalId: starterGoalId,
+          questType: 'main',
+          title: '25-minute distraction-free deep work sprint',
+          difficulty: 'D',
+        },
+        {
+          id: 'task_starter_workout',
+          goalId: starterGoalId,
+          questType: 'main',
+          title: '30-minute strength or cardio session',
+          difficulty: 'C',
+        },
+        {
+          id: 'task_starter_side',
+          goalId: 'side_quest',
+          questType: 'side',
+          title: 'Organize workspace and clear top 3 quick to-dos',
+          difficulty: 'E',
+        },
+      ];
+
+      for (const t of starterTasks) {
+        childWrites.push((b) =>
+          b.set(doc(db, 'users', uid, 'tasks', t.id), {
+            id: t.id,
+            ownerId: uid,
+            goalId: t.goalId,
+            questType: t.questType,
+            title: t.title,
+            difficulty: t.difficulty,
+            scheduledDate: today,
+            completed: false,
+            isRecoveryQuest: false,
+            xpAwarded: 0,
+            rewardPointsAwarded: 0,
+            primaryStat: inferPrimaryStat(
+              t.title,
+              t.questType === 'side' ? 'Side Quest' : 'Fitness',
+              t.questType
+            ),
+            statXpAwarded: 0,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+    }
+
+    const rewardsToCreate =
+      localSeed && localSeed.rewards.length > 0 ? localSeed.rewards : buildDefaultRewards(uid);
+    for (const reward of rewardsToCreate) {
+      const cleanRewardId = sanitizeId(reward.id);
+      childWrites.push((b) =>
+        b.set(doc(db, 'users', uid, 'rewards', cleanRewardId), {
+          id: cleanRewardId,
+          ownerId: uid,
+          title: reward.title.trim().slice(0, 100),
+          description: reward.description.trim().slice(0, 240),
+          cost: Math.min(100000, Math.max(1, Math.round(reward.cost))),
+          category: reward.category,
+          redeemedCount: Math.max(0, reward.redeemedCount ?? 0),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+
+    for (let i = 0; i < childWrites.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const op of childWrites.slice(i, i + 400)) {
+        op(batch);
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, userPath);
+  }
+}
+
+export function subscribeUserData(
+  uid: string,
+  callbacks: {
+    onProfile: (profile: CloudHunterProfile | null) => void;
+    onGoals: (goals: Goal[]) => void;
+    onTasks: (tasks: DailyTask[]) => void;
+    onRewards: (rewards: RewardItem[]) => void;
+    onEvaluations?: (evaluations: SystemEvaluationRecord[]) => void;
+  }
+): () => void {
+  const userPath = `users/${uid}`;
+  const goalsPath = `users/${uid}/goals`;
+  const tasksPath = `users/${uid}/tasks`;
+  const rewardsPath = `users/${uid}/rewards`;
+  const evaluationsPath = `users/${uid}/evaluations`;
+
+  const unsubProfile = onSnapshot(
+    doc(db, 'users', uid),
+    (snap) => {
+      if (!snap.exists()) {
+        callbacks.onProfile(null);
+        return;
+      }
+      const d = snap.data();
+      callbacks.onProfile({
+        uid: String(d.uid),
+        displayName: String(d.displayName ?? 'Hunter'),
+        equippedTitle: String(d.equippedTitle ?? 'The Awakened'),
+        avatarId: normalizeAvatarId(d.avatarId ? String(d.avatarId) : undefined),
+        hunterId: d.hunterId ? String(d.hunterId) : getHunterDisplayId(String(d.uid)),
+        totalXp: Number(d.totalXp ?? 0),
+        rewardPoints: Number(d.rewardPoints ?? 0),
+        currentStreak: Number(d.currentStreak ?? 0),
+        longestStreak: Number(d.longestStreak ?? 0),
+        lastActiveDate: String(d.lastActiveDate ?? getLocalDateKey()),
+        lastRolloverDate: String(d.lastRolloverDate ?? getLocalDateKey()),
+        lastEvaluationDate: d.lastEvaluationDate ? String(d.lastEvaluationDate) : undefined,
+        lastWeeklyEvalDate: d.lastWeeklyEvalDate ? String(d.lastWeeklyEvalDate) : undefined,
+        lastMonthlyEvalMonth: d.lastMonthlyEvalMonth ? String(d.lastMonthlyEvalMonth) : undefined,
+        monthStartSnapshot:
+          d.monthStartSnapshot && typeof d.monthStartSnapshot === 'object'
+            ? {
+                monthKey: String(d.monthStartSnapshot.monthKey ?? getLocalDateKey().slice(0, 7)),
+                level: Number(d.monthStartSnapshot.level ?? 1),
+                rank: (d.monthStartSnapshot.rank ?? 'E') as HunterRank,
+              }
+            : undefined,
+        tasksCompleted: Number(d.tasksCompleted ?? 0),
+        goalsCompleted: Number(d.goalsCompleted ?? 0),
+        penaltiesCleared: Number(d.penaltiesCleared ?? 0),
+        streakShields: Number(d.streakShields ?? 0),
+        unlockedBadgeIds: Array.isArray(d.unlockedBadgeIds) ? d.unlockedBadgeIds : [],
+        partnerTaskBank: sanitizePartnerTaskBank(d.partnerTaskBank),
+        penalty: d.penalty ?? null,
+        dailyHistory: d.dailyHistory ?? {},
+        attributes: d.attributes ? normalizeAttributes(d.attributes) : undefined,
+        recentStatGains: sanitizeRecentStatGains(d.recentStatGains),
+        notificationPrefs: {
+          enabled: Boolean(d.notificationPrefs?.enabled ?? true),
+          reminderTime: String(d.notificationPrefs?.reminderTime ?? '18:00'),
+          eodEnabled: Boolean(d.notificationPrefs?.eodEnabled ?? true),
+          eodTime: String(d.notificationPrefs?.eodTime ?? '21:00'),
+        },
+      });
+    },
+    (error) => handleFirestoreError(error, OperationType.GET, userPath)
+  );
+
+  const unsubGoals = onSnapshot(
+    query(collection(db, 'users', uid, 'goals'), where('ownerId', '==', uid)),
+    (snap) => {
+      const list: Goal[] = snap.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: docSnap.id,
+          title: String(d.title ?? ''),
+          category: (d.category ?? 'Skill') as Goal['category'],
+          targetDays: Number(d.targetDays ?? 14),
+          completedSteps: Number(d.completedSteps ?? 0),
+          totalSteps: Number(d.totalSteps ?? 1),
+          createdAt: d.createdAt?.toDate?.()?.toISOString?.() ?? new Date().toISOString(),
+        };
+      });
+      callbacks.onGoals(list);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, goalsPath)
+  );
+
+  const unsubTasks = onSnapshot(
+    query(collection(db, 'users', uid, 'tasks'), where('ownerId', '==', uid)),
+    (snap) => {
+      const list: DailyTask[] = snap.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: docSnap.id,
+          goalId: String(d.goalId ?? ''),
+          questType: (d.questType ?? (d.goalId === 'side_quest' ? 'side' : 'main')) as QuestType,
+          title: String(d.title ?? ''),
+          difficulty: (d.difficulty ?? 'D') as DailyTask['difficulty'],
+          scheduledDate: String(d.scheduledDate ?? getLocalDateKey()),
+          completed: Boolean(d.completed),
+          isRecoveryQuest: Boolean(d.isRecoveryQuest),
+          xpAwarded: Number(d.xpAwarded ?? 0),
+          rewardPointsAwarded: Number(d.rewardPointsAwarded ?? 0),
+          primaryStat:
+            d.primaryStat && ATTRIBUTE_KEYS.includes(d.primaryStat as AttributeKey)
+              ? (d.primaryStat as AttributeKey)
+              : undefined,
+          statXpAwarded:
+            typeof d.statXpAwarded === 'number' ? Number(d.statXpAwarded) : undefined,
+        };
+      });
+      callbacks.onTasks(list);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, tasksPath)
+  );
+
+  const unsubRewards = onSnapshot(
+    query(collection(db, 'users', uid, 'rewards'), where('ownerId', '==', uid)),
+    (snap) => {
+      const list: RewardItem[] = snap.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: docSnap.id,
+          title: String(d.title ?? ''),
+          description: String(d.description ?? ''),
+          cost: Number(d.cost ?? 50),
+          category: (d.category ?? 'Leisure') as RewardItem['category'],
+          redeemedCount: Number(d.redeemedCount ?? 0),
+        };
+      });
+      callbacks.onRewards(list);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, rewardsPath)
+  );
+
+  const unsubEvaluations = callbacks.onEvaluations
+    ? onSnapshot(
+        query(collection(db, 'users', uid, 'evaluations'), where('ownerId', '==', uid)),
+        (snap) => {
+          const list: SystemEvaluationRecord[] = snap.docs
+            .map((docSnap) => {
+              const d = docSnap.data();
+              return {
+                id: docSnap.id,
+                type: d.type === 'monthly' ? 'monthly' : 'weekly',
+                periodKey: String(d.periodKey ?? ''),
+                generatedDate: String(d.generatedDate ?? ''),
+                bossQuestAdded: Boolean(d.bossQuestAdded),
+                stats: d.stats,
+                aiResult: d.aiResult,
+              } as SystemEvaluationRecord;
+            })
+            .sort((a, b) => b.generatedDate.localeCompare(a.generatedDate));
+          callbacks.onEvaluations?.(list);
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, evaluationsPath)
+      )
+    : () => {};
+
+  return () => {
+    unsubProfile();
+    unsubGoals();
+    unsubTasks();
+    unsubRewards();
+    unsubEvaluations();
+  };
+}
+
+export async function updateCloudProfileSettings(
+  uid: string,
+  settings: {
+    displayName: string;
+    equippedTitle: string;
+    avatarId: AvatarId;
+    notificationPrefs: NotificationPrefs;
+  }
+) {
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      displayName: settings.displayName.trim().slice(0, 80) || 'Hunter',
+      equippedTitle: settings.equippedTitle.trim().slice(0, 60) || 'The Awakened',
+      avatarId: normalizeAvatarId(settings.avatarId),
+      notificationPrefs: settings.notificationPrefs,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateCloudPartnerTaskBank(
+  uid: string,
+  partnerTaskBank: string[]
+) {
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      partnerTaskBank: sanitizePartnerTaskBank(partnerTaskBank),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateCloudProgression(
+  uid: string,
+  profile: CloudHunterProfile
+) {
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      totalXp: Math.max(0, profile.totalXp),
+      rewardPoints: Math.max(0, profile.rewardPoints),
+      currentStreak: Math.max(0, profile.currentStreak),
+      longestStreak: Math.max(0, profile.longestStreak),
+      lastActiveDate: profile.lastActiveDate,
+      lastRolloverDate: profile.lastRolloverDate,
+      lastEvaluationDate: profile.lastEvaluationDate ?? null,
+      lastWeeklyEvalDate: profile.lastWeeklyEvalDate ?? null,
+      lastMonthlyEvalMonth: profile.lastMonthlyEvalMonth ?? null,
+      monthStartSnapshot: profile.monthStartSnapshot ?? null,
+      tasksCompleted: Math.max(0, profile.tasksCompleted),
+      goalsCompleted: Math.max(0, profile.goalsCompleted),
+      penaltiesCleared: Math.max(0, profile.penaltiesCleared),
+      streakShields: Math.max(0, Math.min(99, profile.streakShields)),
+      unlockedBadgeIds: profile.unlockedBadgeIds.slice(0, 30),
+      penalty: profile.penalty ?? null,
+      dailyHistory: pruneDailyHistory(profile.dailyHistory),
+      hunterId: getHunterDisplayId(uid, profile.hunterId),
+      attributes: normalizeAttributes(profile.attributes),
+      recentStatGains: sanitizeRecentStatGains(profile.recentStatGains),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function saveCloudEvaluation(
+  uid: string,
+  record: SystemEvaluationRecord
+) {
+  const evalId = sanitizeId(record.id);
+  const path = `users/${uid}/evaluations/${evalId}`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'evaluations', evalId), {
+      id: evalId,
+      ownerId: uid,
+      type: record.type,
+      periodKey: record.periodKey,
+      generatedDate: record.generatedDate,
+      bossQuestAdded: record.bossQuestAdded,
+      stats: record.stats,
+      aiResult: record.aiResult,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function markCloudEvaluationBossAdded(uid: string, evaluationId: string) {
+  const evalId = sanitizeId(evaluationId);
+  const path = `users/${uid}/evaluations/${evalId}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'evaluations', evalId), {
+      bossQuestAdded: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function createCloudGoalWithTasks(
+  uid: string,
+  goal: Omit<Goal, 'id' | 'createdAt' | 'completedSteps' | 'totalSteps'>,
+  steps: Array<{
+    title: string;
+    difficulty: DailyTask['difficulty'];
+    dayOffset: number;
+    primaryStat?: AttributeKey;
+  }>
+) {
+  const path = `users/${uid}/goals`;
+  try {
+    const goalId = makeId('goal');
+    const goalRef = doc(db, 'users', uid, 'goals', goalId);
+
+    // Commit goal FIRST so task create rule's exists(/users/{uid}/goals/{goalId}) passes
+    const cappedSteps = steps.slice(0, 1000);
+    await setDoc(goalRef, {
+      id: goalId,
+      ownerId: uid,
+      title: goal.title.trim().slice(0, 120),
+      category: goal.category,
+      targetDays: Math.min(365, Math.max(1, Math.round(goal.targetDays))),
+      completedSteps: 0,
+      totalSteps: Math.max(1, cappedSteps.length),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    const baseDate = new Date();
+    for (let i = 0; i < cappedSteps.length; i += 400) {
+      const chunk = cappedSteps.slice(i, i + 400);
+      const batch = writeBatch(db);
+      for (const s of chunk) {
+        const taskId = makeId('task');
+        const d = new Date(baseDate);
+        d.setDate(baseDate.getDate() + Math.max(0, Math.min(365, s.dayOffset)));
+        batch.set(doc(db, 'users', uid, 'tasks', taskId), {
+          id: taskId,
+          ownerId: uid,
+          goalId,
+          questType: 'main',
+          title: s.title.trim().slice(0, 160),
+          difficulty: s.difficulty,
+          scheduledDate: getLocalDateKey(d),
+          completed: false,
+          isRecoveryQuest: false,
+          xpAwarded: 0,
+          rewardPointsAwarded: 0,
+          primaryStat:
+            s.primaryStat && ATTRIBUTE_KEYS.includes(s.primaryStat)
+              ? s.primaryStat
+              : inferPrimaryStat(s.title, goal.category, 'main'),
+          statXpAwarded: 0,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function createCloudTask(
+  uid: string,
+  task: {
+    goalId: string;
+    questType: QuestType;
+    title: string;
+    difficulty: DailyTask['difficulty'];
+    scheduledDate: string;
+    isRecoveryQuest: boolean;
+    primaryStat?: AttributeKey;
+  }
+) {
+  const taskId = makeId('task');
+  const path = `users/${uid}/tasks/${taskId}`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'tasks', taskId), {
+      id: taskId,
+      ownerId: uid,
+      goalId: sanitizeId(task.goalId),
+      questType: task.questType,
+      title: task.title.trim().slice(0, 160),
+      difficulty: task.difficulty,
+      scheduledDate: task.scheduledDate,
+      completed: false,
+      isRecoveryQuest: task.isRecoveryQuest,
+      xpAwarded: 0,
+      rewardPointsAwarded: 0,
+      primaryStat:
+        task.primaryStat && ATTRIBUTE_KEYS.includes(task.primaryStat)
+          ? task.primaryStat
+          : inferPrimaryStat(
+              task.title,
+              task.questType === 'side' ? 'Side Quest' : undefined,
+              task.questType
+            ),
+      statXpAwarded: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function completeCloudTask(
+  uid: string,
+  task: DailyTask,
+  xpAwarded: number,
+  rewardPointsAwarded: number,
+  parentGoal: Goal | undefined,
+  primaryStat?: AttributeKey,
+  statXpAwarded?: number
+) {
+  const path = `users/${uid}/tasks/${task.id}`;
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'users', uid, 'tasks', task.id), {
+      completed: true,
+      xpAwarded,
+      rewardPointsAwarded,
+      ...(primaryStat && ATTRIBUTE_KEYS.includes(primaryStat) ? { primaryStat } : {}),
+      ...(typeof statXpAwarded === 'number' && statXpAwarded >= 0
+        ? { statXpAwarded: Math.min(1000, Math.round(statXpAwarded)) }
+        : {}),
+      updatedAt: serverTimestamp(),
+    });
+    if (parentGoal) {
+      batch.update(doc(db, 'users', uid, 'goals', parentGoal.id), {
+        completedSteps: Math.min(parentGoal.totalSteps, parentGoal.completedSteps + 1),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateCloudTaskDifficulties(
+  uid: string,
+  updates: Array<{ taskId: string; difficulty: DailyTask['difficulty'] }>
+) {
+  if (updates.length === 0) return;
+  const path = `users/${uid}/tasks`;
+  try {
+    for (let i = 0; i < updates.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const u of updates.slice(i, i + 400)) {
+        batch.update(doc(db, 'users', uid, 'tasks', u.taskId), {
+          difficulty: u.difficulty,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function rescheduleCloudTasks(
+  uid: string,
+  updates: Array<{ taskId: string; scheduledDate: string }>
+) {
+  if (updates.length === 0) return;
+  const path = `users/${uid}/tasks`;
+  try {
+    for (let i = 0; i < updates.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const u of updates.slice(i, i + 400)) {
+        batch.update(doc(db, 'users', uid, 'tasks', u.taskId), {
+          scheduledDate: u.scheduledDate,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateCloudTaskDetails(
+  uid: string,
+  taskId: string,
+  patch: {
+    title?: string;
+    difficulty?: DailyTask['difficulty'];
+    scheduledDate?: string;
+  }
+) {
+  const path = `users/${uid}/tasks/${taskId}`;
+  try {
+    const payload: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (typeof patch.title === 'string' && patch.title.trim()) {
+      payload.title = patch.title.trim().slice(0, 160);
+    }
+    if (patch.difficulty) {
+      payload.difficulty = patch.difficulty;
+    }
+    if (patch.scheduledDate) {
+      payload.scheduledDate = patch.scheduledDate;
+    }
+    await updateDoc(doc(db, 'users', uid, 'tasks', taskId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function splitCloudTask(
+  uid: string,
+  originalTask: DailyTask,
+  firstSession: {
+    title: string;
+    difficulty: DailyTask['difficulty'];
+    scheduledDate: string;
+  },
+  extraSessions: Array<{
+    title: string;
+    difficulty: DailyTask['difficulty'];
+    scheduledDate: string;
+  }>,
+  parentGoal: Goal | undefined
+) {
+  const path = `users/${uid}/tasks/${originalTask.id}`;
+  try {
+    const batch = writeBatch(db);
+    const qType: QuestType =
+      originalTask.questType ?? (originalTask.goalId === 'side_quest' ? 'side' : 'main');
+    const resolvedStat =
+      originalTask.primaryStat && ATTRIBUTE_KEYS.includes(originalTask.primaryStat)
+        ? originalTask.primaryStat
+        : inferPrimaryStat(
+            originalTask.title,
+            parentGoal?.category ?? (qType === 'side' ? 'Side Quest' : undefined),
+            qType
+          );
+
+    batch.update(doc(db, 'users', uid, 'tasks', originalTask.id), {
+      title: firstSession.title.trim().slice(0, 160),
+      difficulty: firstSession.difficulty,
+      scheduledDate: firstSession.scheduledDate,
+      updatedAt: serverTimestamp(),
+    });
+
+    for (const session of extraSessions) {
+      const taskId = makeId('task');
+      batch.set(doc(db, 'users', uid, 'tasks', taskId), {
+        id: taskId,
+        ownerId: uid,
+        goalId: sanitizeId(originalTask.goalId),
+        questType: qType,
+        title: session.title.trim().slice(0, 160),
+        difficulty: session.difficulty,
+        scheduledDate: session.scheduledDate,
+        completed: false,
+        isRecoveryQuest: Boolean(originalTask.isRecoveryQuest),
+        xpAwarded: 0,
+        rewardPointsAwarded: 0,
+        primaryStat: resolvedStat,
+        statXpAwarded: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (parentGoal && extraSessions.length > 0) {
+      batch.update(doc(db, 'users', uid, 'goals', parentGoal.id), {
+        totalSteps: Math.min(1000, Math.max(1, parentGoal.totalSteps + extraSessions.length)),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteCloudTask(uid: string, taskId: string) {
+  const path = `users/${uid}/tasks/${taskId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'tasks', taskId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteCloudGoalAndTasks(uid: string, goalId: string, tasks: DailyTask[]) {
+  const path = `users/${uid}/goals/${goalId}`;
+  try {
+    const refs = [
+      doc(db, 'users', uid, 'goals', goalId),
+      ...tasks
+        .filter((item) => item.goalId === goalId)
+        .map((t) => doc(db, 'users', uid, 'tasks', t.id)),
+    ];
+    for (let i = 0; i < refs.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const ref of refs.slice(i, i + 400)) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function createCloudReward(
+  uid: string,
+  reward: Omit<RewardItem, 'id' | 'redeemedCount'>
+) {
+  const rewardId = makeId('reward');
+  const path = `users/${uid}/rewards/${rewardId}`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'rewards', rewardId), {
+      id: rewardId,
+      ownerId: uid,
+      title: reward.title.trim().slice(0, 100),
+      description: reward.description.trim().slice(0, 240),
+      cost: Math.min(100000, Math.max(1, Math.round(reward.cost))),
+      category: reward.category,
+      redeemedCount: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function redeemCloudReward(uid: string, reward: RewardItem) {
+  const path = `users/${uid}/rewards/${reward.id}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'rewards', reward.id), {
+      redeemedCount: reward.redeemedCount + 1,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteCloudReward(uid: string, rewardId: string) {
+  const path = `users/${uid}/rewards/${rewardId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'rewards', rewardId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function publishHunterCard(
+  uid: string,
+  profile: HunterProfile
+): Promise<string> {
+  const cardId = sanitizeId(uid);
+  const path = `hunterCards/${cardId}`;
+  const rank = getRankFromXp(profile.totalXp).rank;
+  const level = getLevelProgress(profile.totalXp).level;
+
+  try {
+    const existingSnap = await getDoc(doc(db, 'hunterCards', cardId));
+    const payload = {
+      cardId,
+      ownerId: uid,
+      displayName: profile.displayName.trim().slice(0, 80) || 'Hunter',
+      equippedTitle: profile.equippedTitle.trim().slice(0, 60) || 'The Awakened',
+      avatarId: normalizeAvatarId(profile.avatarId),
+      rank,
+      level,
+      totalXp: Math.max(0, profile.totalXp),
+      currentStreak: Math.max(0, profile.currentStreak),
+      longestStreak: Math.max(0, profile.longestStreak),
+      tasksCompleted: Math.max(0, profile.tasksCompleted),
+      unlockedBadgeIds: profile.unlockedBadgeIds.slice(0, 30),
+      updatedAt: serverTimestamp(),
+    };
+
+    if (existingSnap.exists()) {
+      await updateDoc(doc(db, 'hunterCards', cardId), payload);
+    } else {
+      await setDoc(doc(db, 'hunterCards', cardId), {
+        ...payload,
+        createdAt: serverTimestamp(),
+      });
+    }
+    return cardId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchPublicHunterCard(cardId: string): Promise<PublicHunterCard | null> {
+  const cleanId = sanitizeId(cardId);
+  const path = `hunterCards/${cleanId}`;
+  try {
+    const snap = await getDoc(doc(db, 'hunterCards', cleanId));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    return {
+      cardId: String(d.cardId),
+      ownerId: String(d.ownerId),
+      displayName: String(d.displayName ?? 'Hunter'),
+      equippedTitle: String(d.equippedTitle ?? 'The Awakened'),
+      avatarId: normalizeAvatarId(d.avatarId ? String(d.avatarId) : undefined),
+      rank: (d.rank ?? 'E') as HunterRank,
+      level: Number(d.level ?? 1),
+      totalXp: Number(d.totalXp ?? 0),
+      currentStreak: Number(d.currentStreak ?? 0),
+      longestStreak: Number(d.longestStreak ?? 0),
+      tasksCompleted: Number(d.tasksCompleted ?? 0),
+      unlockedBadgeIds: Array.isArray(d.unlockedBadgeIds) ? d.unlockedBadgeIds : [],
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function resetCloudUserProgress(
+  uid: string,
+  profile: CloudHunterProfile,
+  goals: Goal[],
+  tasks: DailyTask[],
+  rewards: RewardItem[],
+  evaluations: SystemEvaluationRecord[] = []
+): Promise<void> {
+  const userPath = `users/${uid}`;
+  try {
+    // 1. Delete existing tasks, goals, rewards, and evaluations safely in chunks under Firestore's 500-op limit
+    const refsToDelete = [
+      ...tasks.map((t) => doc(db, 'users', uid, 'tasks', t.id)),
+      ...goals.map((g) => doc(db, 'users', uid, 'goals', g.id)),
+      ...rewards.map((r) => doc(db, 'users', uid, 'rewards', r.id)),
+      ...evaluations.map((ev) => doc(db, 'users', uid, 'evaluations', sanitizeId(ev.id))),
+    ];
+
+    for (let i = 0; i < refsToDelete.length; i += 400) {
+      const chunk = refsToDelete.slice(i, i + 400);
+      const batch = writeBatch(db);
+      for (const ref of chunk) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+
+    // 2. Reset title & progression while preserving displayName, avatarId, and notificationPrefs
+    const fresh = createInitialProfile(uid, profile.displayName);
+    await updateCloudProfileSettings(uid, {
+      displayName: profile.displayName,
+      equippedTitle: fresh.equippedTitle,
+      avatarId: profile.avatarId,
+      notificationPrefs: profile.notificationPrefs,
+    });
+    await updateCloudProgression(uid, fresh);
+
+    // 3. Recreate starter goal FIRST so task rules pass, then starter tasks + default rewards
+    const today = getLocalDateKey();
+    const starterGoalId = makeId('goal');
+    await setDoc(doc(db, 'users', uid, 'goals', starterGoalId), {
+      id: starterGoalId,
+      ownerId: uid,
+      title: 'Daily Conditioning Protocol',
+      category: 'Fitness',
+      targetDays: 30,
+      completedSteps: 0,
+      totalSteps: 3,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    const createBatch = writeBatch(db);
+    const starterTasks: Array<{
+      id: string;
+      goalId: string;
+      questType: QuestType;
+      title: string;
+      difficulty: DailyTask['difficulty'];
+    }> = [
+      {
+        id: makeId('task'),
+        goalId: starterGoalId,
+        questType: 'main',
+        title: 'Drink 1L water and stretch for 10 minutes',
+        difficulty: 'E',
+      },
+      {
+        id: makeId('task'),
+        goalId: starterGoalId,
+        questType: 'main',
+        title: '25-minute distraction-free deep work sprint',
+        difficulty: 'D',
+      },
+      {
+        id: makeId('task'),
+        goalId: starterGoalId,
+        questType: 'main',
+        title: '30-minute strength or cardio session',
+        difficulty: 'C',
+      },
+      {
+        id: makeId('task'),
+        goalId: 'side_quest',
+        questType: 'side',
+        title: 'Organize workspace and clear top 3 quick to-dos',
+        difficulty: 'E',
+      },
+    ];
+
+    for (const t of starterTasks) {
+      createBatch.set(doc(db, 'users', uid, 'tasks', t.id), {
+        id: t.id,
+        ownerId: uid,
+        goalId: t.goalId,
+        questType: t.questType,
+        title: t.title,
+        difficulty: t.difficulty,
+        scheduledDate: today,
+        completed: false,
+        isRecoveryQuest: false,
+        xpAwarded: 0,
+        rewardPointsAwarded: 0,
+        primaryStat: inferPrimaryStat(
+          t.title,
+          t.questType === 'side' ? 'Side Quest' : 'Fitness',
+          t.questType
+        ),
+        statXpAwarded: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    for (const reward of buildDefaultRewards(uid)) {
+      const cleanRewardId = sanitizeId(reward.id);
+      createBatch.set(doc(db, 'users', uid, 'rewards', cleanRewardId), {
+        id: cleanRewardId,
+        ownerId: uid,
+        title: reward.title.trim().slice(0, 100),
+        description: reward.description.trim().slice(0, 240),
+        cost: Math.min(100000, Math.max(1, Math.round(reward.cost))),
+        category: reward.category,
+        redeemedCount: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await createBatch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, userPath);
+  }
+}

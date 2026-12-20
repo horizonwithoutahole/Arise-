@@ -1,0 +1,4618 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, User } from 'firebase/auth';
+import {
+  Activity,
+  AlertTriangle,
+  Award,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Circle,
+  Clock,
+  Coins,
+  Compass,
+  Flame,
+  ListChecks,
+  Loader2,
+  LogIn,
+  MoonStar,
+  Plus,
+  RefreshCw,
+  Scissors,
+  Share2,
+  Shield,
+  ShieldAlert,
+  ShoppingBag,
+  Sparkles,
+  Target,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { auth, signInWithGoogle, signOutUser } from './lib/firebase';
+import {
+  buildDefaultRewards,
+  checkCloudProfileExists,
+  CloudHunterProfile,
+  completeCloudTask,
+  createCloudGoalWithTasks,
+  createCloudReward,
+  createCloudTask,
+  createInitialProfile,
+  deleteCloudGoalAndTasks,
+  deleteCloudReward,
+  deleteCloudTask,
+  ensureCloudUserInitialized,
+  makeId,
+  markCloudEvaluationBossAdded,
+  NotificationPrefs,
+  publishHunterCard,
+  redeemCloudReward,
+  resetCloudUserProgress,
+  rescheduleCloudTasks,
+  sanitizeId,
+  sanitizePartnerTaskBank,
+  saveCloudEvaluation,
+  splitCloudTask,
+  subscribeUserData,
+  updateCloudPartnerTaskBank,
+  updateCloudProfileSettings,
+  updateCloudProgression,
+  updateCloudTaskDetails,
+  updateCloudTaskDifficulties,
+} from './lib/cloudStore';
+import {
+  appendRecentStatGain,
+  ATTRIBUTE_DEFINITIONS,
+  ATTRIBUTE_KEYS,
+  AttributeKey,
+  AvatarId,
+  awardAttributeXp,
+  backfillAttributesFromHistory,
+  BADGE_CATALOG,
+  calculateTaskReward,
+  createInitialAttributes,
+  DailyTask,
+  DIFFICULTY_TABLE,
+  evaluateDailyRollover,
+  evaluateUnlockedBadges,
+  getAvatarOption,
+  getHunterDisplayId,
+  getLevelProgress,
+  getLocalDateKey,
+  getRankAdvancementInfo,
+  getRankFromXp,
+  getStatXpForDifficulty,
+  getStreakMultiplier,
+  getTaskPrimaryStat,
+  Goal,
+  HunterRank,
+  inferPrimaryStat,
+  LEVELS_PER_RANK,
+  MonthlyEvaluationRecord,
+  MonthlyEvaluationStats,
+  normalizeAvatarId,
+  PENALTY_DIMENSION_DURATION_MS,
+  PenaltyState,
+  QuestType,
+  RewardItem,
+  shiftDifficultyRank,
+  SystemEvaluationRecord,
+  TaskDifficulty,
+  TITLE_CATALOG,
+  WeeklyEvaluationRecord,
+} from './lib/systemEngine';
+import {
+  canRunMonthlyEvaluation,
+  canRunWeeklyEvaluation,
+  computeMonthlyEvaluationStats,
+  computeWeeklyEvaluationStats,
+  getMonthKey,
+  getPreviousMonthKey,
+  getTaskCategoryLabel,
+  recordDailyActivity,
+  resolveMonthlyTargetKey,
+} from './lib/evaluations';
+import {
+  dispatchSystemNotification,
+  getDeviceTimeZone,
+  syncWebPushSchedule,
+  WebPushSchedulePayload,
+} from './lib/notifications';
+import { notify, SystemNotifyType } from './lib/systemNotify';
+import {
+  AIQuotaSnapshot,
+  BreakdownResultPayload,
+  BriefingResultPayload,
+  buildCompactAIContext,
+  callClientGoalBreakdown,
+  callClientGoalClarify,
+  callClientGoalLookup,
+  callClientSystemAI,
+  EvaluationResultPayload,
+  fetchAIStatus,
+  hasAppliedEodDifficultyToday,
+  incrementTodayMissedCount,
+  LastAIProviderRecord,
+  loadLastAIProvider,
+  markEodDifficultyAppliedToday,
+  MonthlyEvaluationResultPayload,
+  PenaltyTaskResultPayload,
+  resetTodayMissedCount,
+  WeeklyEvaluationResultPayload,
+} from './lib/aiClient';
+import {
+  buildDeterministicClarifyQuestions,
+  ClarifyQuestion,
+  detectGoalBreakdownMode,
+  extractNamedQuestionBank,
+  extractUserTypedQuantity,
+  getVerifiedQuestionBankSystems,
+  GoalFactAssumption,
+  GroundedSourceLink,
+  PlanProvenance,
+  shouldRunGoalFactLookupClient,
+} from './lib/goalPlannerUtils';
+import {
+  GoalPlannerModal,
+  type PreparedGoalPlanPayload,
+} from './components/GoalPlannerModal';
+import { RewardShopView } from './components/RewardShopView';
+import { SocialShareModal } from './components/SocialShareModal';
+import { ProfileBadgesView } from './components/ProfileBadgesView';
+import { PublicHunterCardView } from './components/PublicHunterCardView';
+import { EndOfDayCheckInModal } from './components/EndOfDayCheckInModal';
+import { SplitOrExtendTaskModal } from './components/SplitOrExtendTaskModal';
+import {
+  analyzeAndRestructureDelayedGoals,
+  formatShortDateLabel,
+  getOverdueGoalTasks,
+  SplitTaskSessionDraft,
+} from './lib/goalRescheduleUtils';
+import { formatCountdown, PenaltyModal } from './components/PenaltyModal';
+import { MonthlyStatusWindowCard, WeeklyEvaluationCard } from './components/EvaluationCards';
+import { LoginGateView } from './components/LoginGateView';
+import { WelcomeOnboardingView } from './components/WelcomeOnboardingView';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { SystemNotificationHost } from './components/SystemNotificationHost';
+import {
+  CompressedHunterCard,
+  FullHunterCard,
+} from './components/HunterStatusSection';
+
+type ActiveTab = 'hunter' | 'quests' | 'goals' | 'rewards' | 'profile';
+
+const LOCAL_STORAGE_KEY = 'arise_system_guest_v1';
+const ONBOARDING_DONE_KEY = 'arise_profile_onboarded_v1';
+
+interface LocalSnapshot {
+  profile: CloudHunterProfile;
+  goals: Goal[];
+  tasks: DailyTask[];
+  rewards: RewardItem[];
+  evaluations?: SystemEvaluationRecord[];
+}
+
+function buildStarterLocalSnapshot(): LocalSnapshot {
+  const today = getLocalDateKey();
+  const goalId = 'goal_starter_local';
+  const profile = createInitialProfile('local_hunter', 'Shadow Hunter');
+
+  const goals: Goal[] = [
+    {
+      id: goalId,
+      title: 'Daily Conditioning Protocol',
+      category: 'Fitness',
+      targetDays: 30,
+      completedSteps: 0,
+      totalSteps: 3,
+      createdAt: new Date().toISOString(),
+    },
+  ];
+
+  const tasks: DailyTask[] = [
+    {
+      id: 'task_local_1',
+      goalId,
+      questType: 'main',
+      title: 'Drink 1L water and stretch for 10 minutes',
+      difficulty: 'E',
+      scheduledDate: today,
+      completed: false,
+      isRecoveryQuest: false,
+    },
+    {
+      id: 'task_local_2',
+      goalId,
+      questType: 'main',
+      title: '25-minute distraction-free deep work sprint',
+      difficulty: 'D',
+      scheduledDate: today,
+      completed: false,
+      isRecoveryQuest: false,
+    },
+    {
+      id: 'task_local_3',
+      goalId,
+      questType: 'main',
+      title: '30-minute strength or cardio session',
+      difficulty: 'C',
+      scheduledDate: today,
+      completed: false,
+      isRecoveryQuest: false,
+    },
+    {
+      id: 'task_local_side_1',
+      goalId: 'side_quest',
+      questType: 'side',
+      title: 'Organize workspace and clear top 3 quick to-dos',
+      difficulty: 'E',
+      scheduledDate: today,
+      completed: false,
+      isRecoveryQuest: false,
+    },
+  ];
+
+  return {
+    profile,
+    goals,
+    tasks,
+    rewards: buildDefaultRewards('local_hunter'),
+    evaluations: [],
+  };
+}
+
+function loadLocalSnapshot(): LocalSnapshot {
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as LocalSnapshot;
+      if (parsed?.profile && Array.isArray(parsed.goals) && Array.isArray(parsed.tasks)) {
+        return {
+          ...parsed,
+          evaluations: Array.isArray(parsed.evaluations) ? parsed.evaluations : [],
+          profile: {
+            ...createInitialProfile(parsed.profile.uid || 'local_hunter', parsed.profile.displayName),
+            ...parsed.profile,
+            attributes: parsed.profile.attributes,
+            recentStatGains: parsed.profile.recentStatGains ?? [],
+            avatarId: normalizeAvatarId(parsed.profile.avatarId),
+            notificationPrefs: {
+              enabled: parsed.profile.notificationPrefs?.enabled ?? true,
+              reminderTime: parsed.profile.notificationPrefs?.reminderTime ?? '18:00',
+              eodEnabled: parsed.profile.notificationPrefs?.eodEnabled ?? true,
+              eodTime: parsed.profile.notificationPrefs?.eodTime ?? '21:00',
+            },
+          },
+        };
+      }
+    }
+  } catch {
+    // Fallback to starter
+  }
+  const starter = buildStarterLocalSnapshot();
+  localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(starter));
+  return starter;
+}
+
+export default function App() {
+  const [sharedCardId, setSharedCardId] = useState<string | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('hunter');
+  });
+
+  const [localSnapshot, setLocalSnapshot] = useState<LocalSnapshot>(() => loadLocalSnapshot());
+  const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    if (localStorage.getItem(ONBOARDING_DONE_KEY) === 'true') return true;
+    const snap = loadLocalSnapshot();
+    const hasCustomProfile =
+      snap.profile.displayName !== 'Shadow Hunter' ||
+      snap.profile.totalXp > 0 ||
+      snap.profile.tasksCompleted > 0 ||
+      snap.profile.goalsCompleted > 0 ||
+      snap.goals.length > 1 ||
+      snap.tasks.some((t) => t.completed);
+    if (hasCustomProfile) {
+      localStorage.setItem(ONBOARDING_DONE_KEY, 'true');
+      return true;
+    }
+    return false;
+  });
+  const [onboardingStep, setOnboardingStep] = useState<'login' | 'welcome'>('login');
+  const [needsCloudProfileSetup, setNeedsCloudProfileSetup] = useState(false);
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
+
+  const hasCompletedOnboardingRef = useRef(hasCompletedOnboarding);
+  hasCompletedOnboardingRef.current = hasCompletedOnboarding;
+
+  const localSnapshotRef = useRef(localSnapshot);
+  localSnapshotRef.current = localSnapshot;
+
+  const unsubDataRef = useRef<(() => void) | null>(null);
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>('quests');
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+
+  const [cloudProfile, setCloudProfile] = useState<CloudHunterProfile | null>(null);
+  const [cloudGoals, setCloudGoals] = useState<Goal[]>([]);
+  const [cloudTasks, setCloudTasks] = useState<DailyTask[]>([]);
+  const [cloudRewards, setCloudRewards] = useState<RewardItem[]>([]);
+  const [cloudEvaluations, setCloudEvaluations] = useState<SystemEvaluationRecord[]>([]);
+
+  const [selectedDate, setSelectedDate] = useState<string>(() => getLocalDateKey());
+  const [questWeekOffset, setQuestWeekOffset] = useState<number>(0);
+  const [expandedGoalScheduleIds, setExpandedGoalScheduleIds] = useState<string[]>([]);
+  const [plannerOpen, setPlannerOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [eodModalOpen, setEodModalOpen] = useState(false);
+  const [splitTargetTask, setSplitTargetTask] = useState<DailyTask | null>(null);
+  const [penaltyModalOpen, setPenaltyModalOpen] = useState(false);
+  const [dismissedEvalIds, setDismissedEvalIds] = useState<string[]>([]);
+
+  const [quickTaskTitle, setQuickTaskTitle] = useState('');
+  const [quickQuestType, setQuickQuestType] = useState<QuestType>('main');
+  const [quickTaskDifficulty, setQuickTaskDifficulty] = useState<TaskDifficulty>('D');
+  const [quickTaskStat, setQuickTaskStat] = useState<'AUTO' | AttributeKey>('AUTO');
+  const [quickTaskGoalId, setQuickTaskGoalId] = useState<string>('');
+  const [addQuestOpen, setAddQuestOpen] = useState(false);
+  const [pulsedStat, setPulsedStat] = useState<AttributeKey | null>(null);
+
+  const [aiInFlight, setAiInFlight] = useState(false);
+  const [aiQuota, setAiQuota] = useState<AIQuotaSnapshot>({
+    quotaUsed: 0,
+    quotaRemaining: 15,
+    dailyLimit: 15,
+  });
+  const [lastAIProvider, setLastAIProvider] = useState<LastAIProviderRecord | null>(() =>
+    loadLastAIProvider()
+  );
+  const [systemBriefing, setSystemBriefing] = useState<BriefingResultPayload | null>(null);
+  const [briefingError, setBriefingError] = useState<string | null>(null);
+  const [dimensionSecondsLeft, setDimensionSecondsLeft] = useState<number>(30 * 60);
+  const dimensionExpireTriggeredRef = useRef(false);
+  const autoEvalAttemptedKeyRef = useRef<string>('');
+  const monthSnapshotSyncedRef = useRef<string>('');
+  const attributeBackfillAttemptedRef = useRef<string>('');
+  const pulseTimerRef = useRef<number | null>(null);
+
+  const isCloudMode = Boolean(user && cloudProfile);
+  const profile = isCloudMode ? cloudProfile! : localSnapshot.profile;
+  const goals = isCloudMode ? cloudGoals : localSnapshot.goals;
+  const tasks = isCloudMode ? cloudTasks : localSnapshot.tasks;
+  const rewards = isCloudMode ? cloudRewards : localSnapshot.rewards;
+  const evaluations = isCloudMode ? cloudEvaluations : (localSnapshot.evaluations ?? []);
+  const aiQuotaReached = aiQuota.quotaRemaining <= 0;
+
+  const latestProfileRef = useRef<CloudHunterProfile>(profile);
+  latestProfileRef.current = profile;
+
+  const commitLocalSnapshot = (
+    updater: LocalSnapshot | ((prev: LocalSnapshot) => LocalSnapshot)
+  ) => {
+    setLocalSnapshot((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      try {
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota issues
+      }
+      localSnapshotRef.current = next;
+      return next;
+    });
+  };
+
+  const startCloudSubscription = (uid: string) => {
+    if (unsubDataRef.current) {
+      unsubDataRef.current();
+    }
+    unsubDataRef.current = subscribeUserData(uid, {
+      onProfile: setCloudProfile,
+      onGoals: setCloudGoals,
+      onTasks: setCloudTasks,
+      onRewards: setCloudRewards,
+      onEvaluations: setCloudEvaluations,
+    });
+  };
+
+  const showToast = (
+    title: string,
+    detail: string,
+    tone: 'info' | 'penalty' | 'levelup' = 'info'
+  ) => {
+    const type: SystemNotifyType =
+      tone === 'penalty' ? 'warning' : tone === 'levelup' ? 'level_up' : 'info';
+    notify({ type, title, body: detail });
+  };
+
+  const emitNewlyUnlockedRewards = (
+    beforeProfile: CloudHunterProfile,
+    afterProfile: CloudHunterProfile,
+    prevLevel: number,
+    prevRank: HunterRank,
+    newLevel: number,
+    newRank: HunterRank
+  ) => {
+    const newBadgeIds = afterProfile.unlockedBadgeIds.filter(
+      (id) => !beforeProfile.unlockedBadgeIds.includes(id)
+    );
+    for (const badgeId of newBadgeIds) {
+      const badge = BADGE_CATALOG.find((b) => b.id === badgeId);
+      if (badge) {
+        notify({
+          type: 'title_badge',
+          stamp: 'BADGE UNLOCKED',
+          title: badge.name,
+          body: `${badge.description} Title granted: "${badge.titleReward}".`,
+          stats: { countLabel: badge.rarity },
+        });
+      }
+    }
+
+    const newTitles = TITLE_CATALOG.filter(
+      (t) =>
+        t.isUnlocked(afterProfile, newLevel, newRank) &&
+        !t.isUnlocked(beforeProfile, prevLevel, prevRank) &&
+        (!t.badgeId || !newBadgeIds.includes(t.badgeId))
+    );
+    for (const titleDef of newTitles) {
+      notify({
+        type: 'title_badge',
+        stamp: 'TITLE UNLOCKED',
+        title: titleDef.title,
+        body: `New Hunter title unlocked: ${titleDef.conditionText}`,
+        stats: { countLabel: titleDef.rarity },
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (!isCloudMode) {
+      try {
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(localSnapshot));
+      } catch {
+        // Ignore storage quota issues
+      }
+    }
+  }, [localSnapshot, isCloudMode]);
+
+  useEffect(() => {
+    const flushLocal = () => {
+      if (!user || !cloudProfile) {
+        try {
+          localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(localSnapshotRef.current));
+        } catch {
+          // Ignore storage quota issues
+        }
+      }
+    };
+    window.addEventListener('pagehide', flushLocal);
+    window.addEventListener('beforeunload', flushLocal);
+    return () => {
+      window.removeEventListener('pagehide', flushLocal);
+      window.removeEventListener('beforeunload', flushLocal);
+    };
+  }, [user, cloudProfile]);
+
+  useEffect(() => {
+    const unsubAuth = onAuthStateChanged(auth, async (firebaseUser) => {
+      setUser(firebaseUser);
+      setCloudSyncError(null);
+
+      if (unsubDataRef.current) {
+        unsubDataRef.current();
+        unsubDataRef.current = null;
+      }
+
+      if (!firebaseUser) {
+        setCloudProfile(null);
+        setCloudGoals([]);
+        setCloudTasks([]);
+        setCloudRewards([]);
+        setCloudEvaluations([]);
+        setNeedsCloudProfileSetup(false);
+        setAuthReady(true);
+        return;
+      }
+
+      try {
+        const exists = await checkCloudProfileExists(firebaseUser.uid);
+
+        if (exists) {
+          localStorage.setItem(ONBOARDING_DONE_KEY, 'true');
+          hasCompletedOnboardingRef.current = true;
+          setHasCompletedOnboarding(true);
+          setNeedsCloudProfileSetup(false);
+          startCloudSubscription(firebaseUser.uid);
+        } else if (!hasCompletedOnboardingRef.current) {
+          // Brand-new Google user coming from Log In page -> finish profile creation on Welcome page
+          setNeedsCloudProfileSetup(true);
+          setOnboardingStep('welcome');
+        } else {
+          // Local user syncing their local progress & profile into a new Google account
+          const latestLocal = localSnapshotRef.current;
+          await ensureCloudUserInitialized(
+            firebaseUser.uid,
+            latestLocal.profile.displayName || firebaseUser.displayName || 'Hunter',
+            { seedFromLocal: latestLocal }
+          );
+          setNeedsCloudProfileSetup(false);
+          startCloudSubscription(firebaseUser.uid);
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Unable to sync with Google cloud storage.';
+        console.error('Google sync error:', err);
+        setCloudSyncError(msg);
+        showToast(
+          'Cloud Sync Error',
+          'Could not connect to Google cloud storage. Continuing with local data.',
+          'penalty'
+        );
+      } finally {
+        setAuthReady(true);
+      }
+    });
+
+    return () => {
+      unsubAuth();
+      if (unsubDataRef.current) {
+        unsubDataRef.current();
+        unsubDataRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!authReady) return;
+    fetchAIStatus(user?.uid)
+      .then((status) => {
+        setAiQuota({
+          quotaUsed: status.quotaUsed,
+          quotaRemaining: status.quotaRemaining,
+          dailyLimit: status.dailyLimit,
+        });
+        if (status.lastProvider) {
+          setLastAIProvider(status.lastProvider);
+        }
+      })
+      .catch(() => {
+        // Ignore transient status fetch failure
+      });
+  }, [authReady, user?.uid]);
+
+  // Automatic Daily Rollover Check
+  useEffect(() => {
+    const todayKey = getLocalDateKey();
+    if (!profile || profile.lastRolloverDate >= todayKey) return;
+
+    const result = evaluateDailyRollover(profile, tasks, todayKey, goals);
+    const nextProfile: CloudHunterProfile = {
+      ...profile,
+      ...result.updatedProfile,
+      uid: profile.uid,
+      avatarId: profile.avatarId ?? 'shadow_monarch',
+      notificationPrefs: profile.notificationPrefs,
+    };
+
+    latestProfileRef.current = nextProfile;
+
+    if (isCloudMode && user) {
+      updateCloudProgression(user.uid, nextProfile);
+    } else {
+      commitLocalSnapshot((prev) => ({ ...prev, profile: nextProfile }));
+    }
+
+    if (result.choiceTriggered) {
+      const msg = `Missed ${result.missedTasksCount} pending quests. Deduct -${Math.min(nextProfile.totalXp, result.xpLost)} XP or enter the 30-minute Penalty Dimension.`;
+      notifyPenaltyJudgment(result.missedTasksCount, result.xpLost, nextProfile.totalXp);
+      dispatchSystemNotification('Penalty Judgment Required', msg);
+    } else if (result.missedTasksCount > 0 && !result.shieldConsumed) {
+      notify({
+        type: 'warning',
+        stamp: 'WARNING',
+        title: 'Missed Quest Warning',
+        body: `Pending misses: ${result.missedTasksCount}/3. Reaching 3 triggers Penalty Judgment.`,
+        stats: {
+          penaltyXp: result.xpLost,
+          countLabel: `Pending misses: ${result.missedTasksCount}/3`,
+        },
+      });
+    } else if (result.shieldConsumed) {
+      notify({
+        type: 'info',
+        title: 'Streak Shield Consumed',
+        body: 'Your Streak Shield absorbed missed quests and preserved your streak.',
+      });
+    }
+  }, [profile, tasks, goals, isCloudMode, user]);
+
+  // Shared 30-Minute Penalty Dimension Countdown Timer
+  useEffect(() => {
+    if (profile.penalty?.mode !== 'dimension') {
+      dimensionExpireTriggeredRef.current = false;
+      setDimensionSecondsLeft(30 * 60);
+      return;
+    }
+
+    const activePenalty = profile.penalty;
+    if (!activePenalty.dimensionExpiresAt) {
+      const seededExpiresAt = Date.now() + PENALTY_DIMENSION_DURATION_MS;
+      const patchedProfile: CloudHunterProfile = {
+        ...profile,
+        penalty: {
+          ...activePenalty,
+          dimensionExpiresAt: seededExpiresAt,
+        },
+      };
+      if (isCloudMode && user) {
+        void updateCloudProgression(user.uid, patchedProfile);
+      } else {
+        commitLocalSnapshot((prev) => ({ ...prev, profile: patchedProfile }));
+      }
+      setDimensionSecondsLeft(30 * 60);
+      return;
+    }
+
+    const expiresAt = activePenalty.dimensionExpiresAt;
+    const tick = () => {
+      const remainingSec = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+      setDimensionSecondsLeft(remainingSec);
+      if (remainingSec <= 0 && !dimensionExpireTriggeredRef.current) {
+        dimensionExpireTriggeredRef.current = true;
+        const stake = activePenalty.pendingPenaltyXp ?? 150;
+        const deducted = Math.min(profile.totalXp, stake);
+        const hadStreak = profile.currentStreak;
+        const todayDateKey = getLocalDateKey();
+        const nextDailyHistory = recordDailyActivity(profile.dailyHistory, todayDateKey, {
+          xpLostDelta: deducted,
+        });
+        const expiredProfile: CloudHunterProfile = {
+          ...profile,
+          totalXp: Math.max(0, profile.totalXp - deducted),
+          currentStreak: 0,
+          penalty: null,
+          dailyHistory: nextDailyHistory,
+        };
+        if (isCloudMode && user) {
+          void updateCloudProgression(user.uid, expiredProfile);
+        } else {
+          commitLocalSnapshot((prev) => ({ ...prev, profile: expiredProfile }));
+        }
+        setPenaltyModalOpen(false);
+        const msg = `30-minute Penalty Dimension timer expired. -${deducted} XP deducted.`;
+        notify({
+          type: 'quest_fail',
+          stamp: 'PENALTY FAILED',
+          title: 'Penalty Dimension Failed',
+          body: msg,
+          stats: { penaltyXp: deducted },
+        });
+        if (hadStreak > 0) {
+          notify({
+            type: 'warning',
+            stamp: 'STREAK BROKEN',
+            title: 'Streak Broken',
+            body: `Your ${hadStreak}-day streak has reset to 0.`,
+          });
+        }
+        dispatchSystemNotification('Penalty Trial Failed', msg);
+      }
+    };
+
+    tick();
+    const interval = setInterval(tick, 1000);
+    return () => clearInterval(interval);
+  }, [profile, isCloudMode, user]);
+
+  // Daily Quest Reminder (6 PM) + End-of-Day Progress Check-In (9 PM) Scheduler
+  useEffect(() => {
+    const checkSchedules = () => {
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      const currentHHMM = `${hh}:${mm}`;
+      const todayKey = getLocalDateKey(now);
+
+      const remainingToday = tasks.filter(
+        (t) => !t.completed && t.scheduledDate === todayKey
+      );
+
+      if (profile.notificationPrefs.enabled) {
+        const sentKey = `arise_notif_sent_${todayKey}`;
+        if (
+          currentHHMM >= profile.notificationPrefs.reminderTime &&
+          !localStorage.getItem(sentKey) &&
+          remainingToday.length > 0
+        ) {
+          localStorage.setItem(sentKey, '1');
+          const msg = `Complete today's ${remainingToday.length} quest(s) to protect your ${profile.currentStreak}-day streak.`;
+          notify({
+            type: 'info',
+            stamp: 'QUEST REMINDER',
+            title: 'Daily Quest Reminder',
+            body: msg,
+            stats: { countLabel: `${remainingToday.length} Remaining` },
+          });
+          dispatchSystemNotification('Daily Quest Reminder', msg, 'arise-daily-reminder');
+        }
+      }
+
+      if (profile.notificationPrefs.eodEnabled) {
+        const eodKey = `arise_eod_sent_${todayKey}`;
+        if (
+          currentHHMM >= profile.notificationPrefs.eodTime &&
+          !localStorage.getItem(eodKey)
+        ) {
+          localStorage.setItem(eodKey, '1');
+          const xpAtRisk = Math.min(
+            600,
+            remainingToday.reduce(
+              (sum, t) => sum + DIFFICULTY_TABLE[t.difficulty].penaltyXpLoss,
+              0
+            )
+          );
+          const eodBody =
+            remainingToday.length > 0
+              ? `${remainingToday.length} quest(s) unlogged (-${xpAtRisk} XP at risk). Open End-of-Day Check-In to log progress.`
+              : 'All daily quests cleared today. Review your End-of-Day System Log.';
+          notify({
+            type: remainingToday.length > 0 ? 'warning' : 'info',
+            stamp: 'END-OF-DAY LOG',
+            title: 'End-of-Day Log Reminder',
+            body: eodBody,
+            stats: remainingToday.length > 0 ? { penaltyXp: xpAtRisk } : undefined,
+          });
+          dispatchSystemNotification(
+            'End-of-Day Progress Check-In',
+            eodBody,
+            'arise-eod-reminder'
+          );
+          setEodModalOpen(true);
+        }
+      }
+    };
+
+    checkSchedules();
+    const timer = setInterval(checkSchedules, 60_000);
+    return () => clearInterval(timer);
+  }, [profile.notificationPrefs, profile.currentStreak, tasks]);
+
+  // Sync device Web Push schedule to server for closed-app / iOS lock-screen delivery
+  const webPushSchedule = useMemo<WebPushSchedulePayload>(() => {
+    const todayKey = getLocalDateKey();
+    const todayTasks = tasks.filter((t) => t.scheduledDate === todayKey && !t.isRecoveryQuest);
+    const remainingToday = todayTasks.filter((t) => !t.completed);
+    const xpAtRisk = Math.min(
+      600,
+      remainingToday.reduce((sum, t) => sum + DIFFICULTY_TABLE[t.difficulty].penaltyXpLoss, 0)
+    );
+    return {
+      enabled: profile.notificationPrefs.enabled,
+      reminderTime: profile.notificationPrefs.reminderTime,
+      eodEnabled: profile.notificationPrefs.eodEnabled,
+      eodTime: profile.notificationPrefs.eodTime,
+      timeZone: getDeviceTimeZone(),
+      pendingTodayCount: remainingToday.length,
+      hasTrackedTasksToday: todayTasks.length > 0,
+      xpAtRisk,
+      currentStreak: profile.currentStreak,
+      localDateKey: todayKey,
+    };
+  }, [profile.notificationPrefs, profile.currentStreak, tasks]);
+
+  useEffect(() => {
+    if (!authReady || !hasCompletedOnboarding || needsCloudProfileSetup) return;
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (Notification.permission !== 'granted') return;
+
+    const timer = setTimeout(() => {
+      void syncWebPushSchedule(webPushSchedule);
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [authReady, hasCompletedOnboarding, needsCloudProfileSetup, webPushSchedule]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const handleVisibleSync = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        typeof window !== 'undefined' &&
+        'Notification' in window &&
+        Notification.permission === 'granted'
+      ) {
+        void syncWebPushSchedule(webPushSchedule, true);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibleSync);
+    return () => document.removeEventListener('visibilitychange', handleVisibleSync);
+  }, [webPushSchedule]);
+
+  // First Open of the Day: Quests Due & Streak at Risk
+  useEffect(() => {
+    const todayDate = getLocalDateKey();
+    if (
+      !authReady ||
+      !hasCompletedOnboarding ||
+      needsCloudProfileSetup ||
+      (user && !cloudProfile) ||
+      profile.lastRolloverDate < todayDate ||
+      profile.penalty?.mode === 'choice'
+    ) {
+      return;
+    }
+
+    const firstOpenKey = 'arise_first_open_day_v1';
+    if (localStorage.getItem(firstOpenKey) === todayDate) {
+      return;
+    }
+    localStorage.setItem(firstOpenKey, todayDate);
+
+    const pendingTodayCount = tasks.filter(
+      (t) => !t.completed && !t.isRecoveryQuest && t.scheduledDate === todayDate
+    ).length;
+
+    if (pendingTodayCount > 0) {
+      const streakAtRisk = profile.currentStreak > 0;
+      notify({
+        type: streakAtRisk ? 'warning' : 'info',
+        stamp: streakAtRisk ? 'STREAK AT RISK' : 'DAILY QUOTES',
+        title: 'Quests Due Today',
+        body: streakAtRisk
+          ? `${pendingTodayCount} quest(s) due today. Complete them before rollover to keep your ${profile.currentStreak}-day streak alive.`
+          : `${pendingTodayCount} daily quest(s) scheduled for today. Begin execution.`,
+        stats: { countLabel: `${pendingTodayCount} Due Today` },
+      });
+    }
+  }, [
+    authReady,
+    hasCompletedOnboarding,
+    needsCloudProfileSetup,
+    user,
+    cloudProfile,
+    profile.lastRolloverDate,
+    profile.penalty?.mode,
+    profile.currentStreak,
+    tasks,
+  ]);
+
+  useEffect(() => {
+    if (!quickTaskGoalId && goals.length > 0) {
+      setQuickTaskGoalId(goals[0].id);
+    }
+  }, [goals, quickTaskGoalId]);
+
+  // Month-Start Level/Rank Snapshot Sync
+  useEffect(() => {
+    if (!authReady || !profile) return;
+    const currentMonthKey = getMonthKey();
+    const syncKey = `${profile.uid}:${currentMonthKey}`;
+    if (
+      profile.monthStartSnapshot?.monthKey === currentMonthKey ||
+      monthSnapshotSyncedRef.current === syncKey
+    ) {
+      return;
+    }
+    monthSnapshotSyncedRef.current = syncKey;
+    const nextProfile: CloudHunterProfile = {
+      ...profile,
+      monthStartSnapshot: {
+        monthKey: currentMonthKey,
+        level: getLevelProgress(profile.totalXp).level,
+        rank: getRankFromXp(profile.totalXp).rank,
+      },
+    };
+    if (isCloudMode && user) {
+      void updateCloudProgression(user.uid, nextProfile);
+    } else {
+      commitLocalSnapshot((prev) => ({ ...prev, profile: nextProfile }));
+    }
+  }, [authReady, profile, isCloudMode, user]);
+
+  // One-Time Auto-Leveling Attribute Backfill (runs only when profile.attributes is absent)
+  useEffect(() => {
+    if (!authReady || !profile) return;
+    if (isCloudMode && !cloudProfile) return;
+    if (profile.attributes) return;
+    const backfillKey = `${profile.uid}`;
+    if (attributeBackfillAttemptedRef.current === backfillKey) return;
+
+    const timer = window.setTimeout(() => {
+      const latest = latestProfileRef.current;
+      if (latest.attributes) return;
+      attributeBackfillAttemptedRef.current = backfillKey;
+      const result = backfillAttributesFromHistory(latest, tasks, goals);
+      const nextProfile: CloudHunterProfile = {
+        ...latest,
+        hunterId: getHunterDisplayId(latest.uid, latest.hunterId),
+        attributes: result.attributes,
+        recentStatGains: result.recentStatGains,
+      };
+      if (isCloudMode && user) {
+        void updateCloudProgression(user.uid, nextProfile);
+      } else {
+        commitLocalSnapshot((prev) => ({ ...prev, profile: nextProfile }));
+      }
+    }, isCloudMode ? 450 : 50);
+
+    return () => window.clearTimeout(timer);
+  }, [authReady, profile, cloudProfile, tasks, goals, isCloudMode, user]);
+
+  useEffect(() => {
+    return () => {
+      if (pulseTimerRef.current !== null) {
+        window.clearTimeout(pulseTimerRef.current);
+      }
+    };
+  }, []);
+
+  const syncAfterAIResponse = (meta: {
+    provider: 'gemini' | 'groq';
+    model: string;
+    fallbackUsed?: boolean;
+    quotaUsed: number;
+    quotaRemaining: number;
+    dailyLimit: number;
+    lookupsUsed?: number;
+    lookupsRemaining?: number;
+    dailyLookupLimit?: number;
+  }) => {
+    setLastAIProvider({
+      provider: meta.provider,
+      model: meta.model,
+      answeredAt: new Date().toISOString(),
+    });
+    setAiQuota((prev) => ({
+      quotaUsed: meta.quotaUsed,
+      quotaRemaining: meta.quotaRemaining,
+      dailyLimit: meta.dailyLimit,
+      lookupsUsed: meta.lookupsUsed ?? prev.lookupsUsed,
+      lookupsRemaining: meta.lookupsRemaining ?? prev.lookupsRemaining,
+      dailyLookupLimit: meta.dailyLookupLimit ?? prev.dailyLookupLimit,
+    }));
+    if (meta.fallbackUsed) {
+      notify({
+        type: 'ai_message',
+        stamp: 'PROVIDER FALLBACK',
+        title: 'Fallback Provider Answered',
+        body: `[SYSTEM] Primary AI unavailable. Fallback provider ${meta.provider.toUpperCase()} (${meta.model}) answered.`,
+      });
+    }
+  };
+
+  const handleAIErrorState = (err: unknown): Error => {
+    const msg = err instanceof Error ? err.message : '[SYSTEM] AI request failed.';
+    if (msg.includes('Daily AI quota reached')) {
+      setAiQuota((prev) => ({
+        ...prev,
+        quotaUsed: prev.dailyLimit,
+        quotaRemaining: 0,
+      }));
+      notify({
+        type: 'warning',
+        stamp: 'AI QUOTA',
+        title: 'Daily AI Quota Reached',
+        body: '[SYSTEM] Daily AI quota reached. Try again after quota reset.',
+      });
+    }
+    return new Error(msg);
+  };
+
+  const executeMonthlyEvaluation = async (
+    triggerSource: 'auto' | 'manual'
+  ): Promise<MonthlyEvaluationRecord | null> => {
+    const now = new Date();
+    const today = getLocalDateKey(now);
+    const guard = canRunMonthlyEvaluation(profile, now);
+
+    if (!guard.allowed) {
+      if (triggerSource === 'manual' && guard.reason) {
+        showToast('Monthly Evaluation Unavailable', guard.reason, 'penalty');
+      }
+      return null;
+    }
+    if (aiInFlight) {
+      if (triggerSource === 'manual') {
+        showToast('System Busy', 'Wait for the active AI request to finish.', 'info');
+      }
+      return null;
+    }
+    if (aiQuotaReached) {
+      if (triggerSource === 'manual') {
+        showToast('AI Quota Reached', '[SYSTEM] Daily AI quota reached.', 'penalty');
+      }
+      return null;
+    }
+
+    setAiInFlight(true);
+    try {
+      const { targetMonthKey, triggerMonthKey } = resolveMonthlyTargetKey(now, evaluations);
+      const monthlyStats = computeMonthlyEvaluationStats({
+        monthKey: targetMonthKey,
+        profile,
+        tasks,
+        goals,
+        todayDate: now,
+        includeCurrentWeekRate: true,
+      });
+
+      const prevMonthKey = getPreviousMonthKey(targetMonthKey);
+      const existingPrev = evaluations.find(
+        (ev): ev is MonthlyEvaluationRecord =>
+          ev.type === 'monthly' && ev.periodKey === prevMonthKey
+      );
+      let lastMonthStats: MonthlyEvaluationStats | null = existingPrev?.stats ?? null;
+      if (!lastMonthStats) {
+        const hasPrevHistory =
+          Object.keys(profile.dailyHistory || {}).some((k) =>
+            k.startsWith(`${prevMonthKey}-`)
+          ) || tasks.some((t) => t.scheduledDate.startsWith(`${prevMonthKey}-`));
+        if (hasPrevHistory) {
+          lastMonthStats = computeMonthlyEvaluationStats({
+            monthKey: prevMonthKey,
+            profile,
+            tasks,
+            goals,
+            todayDate: now,
+            includeCurrentWeekRate: false,
+          });
+        }
+      }
+
+      const res = await callClientSystemAI<MonthlyEvaluationResultPayload>({
+        task: 'monthly_evaluation',
+        context: {
+          goalTitle: monthlyStats.monthLabel,
+          deadline: monthlyStats.monthKey,
+          dailyMinutes: 30,
+          todayQuests: [],
+          streak: monthlyStats.bestStreak,
+          recentLogs: [],
+          monthlyStats,
+          lastMonthStats,
+        },
+        uid: user?.uid,
+      });
+      syncAfterAIResponse(res);
+
+      const record: MonthlyEvaluationRecord = {
+        id: sanitizeId(`monthly_${targetMonthKey}_${triggerMonthKey}`),
+        type: 'monthly',
+        periodKey: targetMonthKey,
+        generatedDate: today,
+        bossQuestAdded: false,
+        stats: monthlyStats,
+        aiResult: res.data,
+      };
+
+      const nextProfile: CloudHunterProfile = {
+        ...profile,
+        lastEvaluationDate: today,
+        lastMonthlyEvalMonth: triggerMonthKey,
+      };
+
+      if (isCloudMode && user) {
+        await saveCloudEvaluation(user.uid, record);
+        await updateCloudProgression(user.uid, nextProfile);
+      } else {
+        commitLocalSnapshot((prev) => ({
+          ...prev,
+          profile: nextProfile,
+          evaluations: [
+            record,
+            ...(prev.evaluations ?? []).filter((ev) => ev.id !== record.id),
+          ],
+        }));
+      }
+
+      setDismissedEvalIds((prev) => prev.filter((id) => id !== record.id));
+      notify({
+        type: 'ai_message',
+        stamp: 'MONTHLY STATUS',
+        title: `Monthly Evaluation Ready (${monthlyStats.monthLabel})`,
+        body: res.data.assessment,
+      });
+      return record;
+    } catch (err) {
+      const normalized = handleAIErrorState(err);
+      if (triggerSource === 'manual') {
+        showToast('Monthly Evaluation Error', normalized.message, 'penalty');
+      }
+      return null;
+    } finally {
+      setAiInFlight(false);
+    }
+  };
+
+  const executeWeeklyEvaluation = async (): Promise<WeeklyEvaluationRecord | null> => {
+    const now = new Date();
+    const today = getLocalDateKey(now);
+    const guard = canRunWeeklyEvaluation(profile, now);
+
+    if (!guard.allowed || aiInFlight || aiQuotaReached) {
+      return null;
+    }
+
+    setAiInFlight(true);
+    try {
+      const weeklyStats = computeWeeklyEvaluationStats(profile, tasks, goals, now);
+      const restructurePlans = analyzeAndRestructureDelayedGoals({
+        goals,
+        tasks,
+        todayKey: today,
+      });
+      const allMoves = restructurePlans.flatMap((plan) =>
+        plan.rescheduledTasks.map((move) => ({
+          taskId: move.taskId,
+          scheduledDate: move.newDate,
+        }))
+      );
+      if (allMoves.length > 0) {
+        if (isCloudMode && user) {
+          await rescheduleCloudTasks(user.uid, allMoves);
+        } else {
+          const moveMap = new Map(allMoves.map((m) => [m.taskId, m.scheduledDate]));
+          commitLocalSnapshot((prev) => ({
+            ...prev,
+            tasks: prev.tasks.map((t) =>
+              moveMap.has(t.id) ? { ...t, scheduledDate: moveMap.get(t.id)! } : t
+            ),
+          }));
+        }
+        weeklyStats.restructuredGoals = restructurePlans.map((p) => ({
+          goalId: p.goalId,
+          goalTitle: p.goalTitle,
+          missedCount: p.missedCount,
+          movedTaskCount: p.movedTaskCount,
+          previousEndDate: p.previousEndDate,
+          targetEndDate: p.targetEndDate,
+          extendedDays: p.extendedDays,
+        }));
+      }
+
+      const res = await callClientSystemAI<WeeklyEvaluationResultPayload>({
+        task: 'weekly_evaluation',
+        context: {
+          goalTitle: 'Weekly Evaluation',
+          deadline: weeklyStats.weekKey,
+          dailyMinutes: 30,
+          todayQuests: [],
+          streak: weeklyStats.bestStreak,
+          recentLogs: [],
+          weeklyStats,
+        },
+        uid: user?.uid,
+      });
+      syncAfterAIResponse(res);
+
+      const record: WeeklyEvaluationRecord = {
+        id: sanitizeId(`weekly_${weeklyStats.weekKey}`),
+        type: 'weekly',
+        periodKey: weeklyStats.weekKey,
+        generatedDate: today,
+        bossQuestAdded: false,
+        stats: weeklyStats,
+        aiResult: res.data,
+      };
+
+      const nextProfile: CloudHunterProfile = {
+        ...profile,
+        lastEvaluationDate: today,
+        lastWeeklyEvalDate: today,
+      };
+
+      if (isCloudMode && user) {
+        await saveCloudEvaluation(user.uid, record);
+        await updateCloudProgression(user.uid, nextProfile);
+      } else {
+        commitLocalSnapshot((prev) => ({
+          ...prev,
+          profile: nextProfile,
+          evaluations: [
+            record,
+            ...(prev.evaluations ?? []).filter((ev) => ev.id !== record.id),
+          ],
+        }));
+      }
+
+      setDismissedEvalIds((prev) => prev.filter((id) => id !== record.id));
+      notify({
+        type: 'ai_message',
+        stamp: 'WEEKLY EVALUATION',
+        title:
+          allMoves.length > 0
+            ? `Weekly Eval Ready · ${restructurePlans.length} Goal${restructurePlans.length === 1 ? '' : 's'} Restructured`
+            : 'Sunday Weekly Evaluation Ready',
+        body:
+          allMoves.length > 0
+            ? `${res.data.assessment} Auto-rebalanced ${allMoves.length} overdue/upcoming task(s) to keep your goals on track.`
+            : res.data.assessment,
+        stats: { countLabel: `${weeklyStats.completionRatePct}% Rate` },
+      });
+      return record;
+    } catch (err) {
+      handleAIErrorState(err);
+      return null;
+    } finally {
+      setAiInFlight(false);
+    }
+  };
+
+  // Automatic Monthly (1st of month) & Weekly (Sunday) Evaluation Scheduler with Dedup Rule
+  useEffect(() => {
+    if (
+      !authReady ||
+      !hasCompletedOnboarding ||
+      needsCloudProfileSetup ||
+      aiInFlight ||
+      aiQuotaReached ||
+      (user && !cloudProfile)
+    ) {
+      return;
+    }
+
+    const now = new Date();
+    const today = getLocalDateKey(now);
+    if (autoEvalAttemptedKeyRef.current === today) {
+      return;
+    }
+
+    // Dedup Priority: Monthly (1st of month) runs first and skips Weekly if on the same day
+    if (now.getDate() === 1 && canRunMonthlyEvaluation(profile, now).allowed) {
+      autoEvalAttemptedKeyRef.current = today;
+      void executeMonthlyEvaluation('auto');
+      return;
+    }
+
+    if (now.getDay() === 0 && canRunWeeklyEvaluation(profile, now).allowed) {
+      autoEvalAttemptedKeyRef.current = today;
+      void executeWeeklyEvaluation();
+    }
+  }, [
+    authReady,
+    hasCompletedOnboarding,
+    needsCloudProfileSetup,
+    aiInFlight,
+    aiQuotaReached,
+    user,
+    cloudProfile,
+    profile.lastEvaluationDate,
+    profile.lastWeeklyEvalDate,
+    profile.lastMonthlyEvalMonth,
+  ]);
+
+  const maxQuestWeekOffset = useMemo(() => {
+    const todayDate = new Date(`${getLocalDateKey()}T00:00:00`);
+    let maxDays = 0;
+    for (const t of tasks) {
+      if (t.completed) continue;
+      const d = new Date(`${t.scheduledDate}T00:00:00`);
+      if (Number.isNaN(d.getTime())) continue;
+      const diff = Math.round((d.getTime() - todayDate.getTime()) / (1000 * 60 * 60 * 24));
+      if (diff > maxDays) maxDays = diff;
+    }
+    return Math.min(52, Math.floor(Math.max(0, maxDays) / 7));
+  }, [tasks]);
+
+  const activeQuestWeekOffset = Math.min(questWeekOffset, maxQuestWeekOffset);
+
+  const dateTabs = useMemo(() => {
+    const base = new Date();
+    const list: Array<{
+      key: string;
+      dayShort: string;
+      dayNum: string;
+      monthShort: string;
+      isToday: boolean;
+    }> = [];
+    for (let i = 0; i < 7; i++) {
+      const dayDelta = activeQuestWeekOffset * 7 + i;
+      const d = new Date(base);
+      d.setDate(base.getDate() + dayDelta);
+      list.push({
+        key: getLocalDateKey(d),
+        dayShort:
+          dayDelta === 0
+            ? 'Today'
+            : d.toLocaleDateString(undefined, { weekday: 'short' }),
+        dayNum: String(d.getDate()),
+        monthShort: d.toLocaleDateString(undefined, { month: 'short' }),
+        isToday: dayDelta === 0,
+      });
+    }
+    return list;
+  }, [activeQuestWeekOffset]);
+
+  if (sharedCardId) {
+    return (
+      <PublicHunterCardView
+        cardId={sharedCardId}
+        onExit={() => {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('hunter');
+          window.history.replaceState({}, '', url.toString());
+          setSharedCardId(null);
+        }}
+      />
+    );
+  }
+
+  const handleCreateProfile = async (payload: {
+    displayName: string;
+    avatarId: AvatarId;
+    notificationPrefs: NotificationPrefs;
+  }) => {
+    if (user && needsCloudProfileSetup) {
+      await ensureCloudUserInitialized(user.uid, payload.displayName, {
+        avatarId: payload.avatarId,
+        notificationPrefs: payload.notificationPrefs,
+      });
+      localStorage.setItem(ONBOARDING_DONE_KEY, 'true');
+      hasCompletedOnboardingRef.current = true;
+      setHasCompletedOnboarding(true);
+      setNeedsCloudProfileSetup(false);
+      startCloudSubscription(user.uid);
+      notify({
+        type: 'info',
+        stamp: 'AWAKENED',
+        title: 'Cloud Hunter Profile Created',
+        body: `Welcome, ${payload.displayName}. Your profile is synced across devices.`,
+      });
+      return;
+    }
+
+    const nextSnapshot: LocalSnapshot = {
+      ...localSnapshot,
+      profile: {
+        ...localSnapshot.profile,
+        displayName: payload.displayName,
+        avatarId: payload.avatarId,
+        notificationPrefs: payload.notificationPrefs,
+      },
+    };
+    commitLocalSnapshot(nextSnapshot);
+    localStorage.setItem(ONBOARDING_DONE_KEY, 'true');
+    hasCompletedOnboardingRef.current = true;
+    setHasCompletedOnboarding(true);
+    notify({
+      type: 'info',
+      stamp: 'AWAKENED',
+      title: 'Hunter Profile Created',
+      body: `Welcome, ${payload.displayName}. Your daily quests are ready.`,
+    });
+  };
+
+  const handleLoginGateGoogleSignIn = async () => {
+    setCloudSyncError(null);
+    await signInWithGoogle();
+  };
+
+  if (!authReady || Boolean(user && !cloudProfile && !needsCloudProfileSetup && !cloudSyncError)) {
+    return (
+      <div className="min-h-screen system-backdrop text-slate-100 flex items-center justify-center p-6">
+        <div className="system-panel-active rounded-2xl px-6 py-5 text-sm font-mono text-sky-300 tracking-wide">
+          Connecting to Arise System...
+        </div>
+      </div>
+    );
+  }
+
+  if (user && needsCloudProfileSetup) {
+    return (
+      <WelcomeOnboardingView
+        initialName={user.displayName || ''}
+        initialAvatarId={localSnapshot.profile.avatarId}
+        initialPrefs={localSnapshot.profile.notificationPrefs}
+        isGoogleAccount={true}
+        userEmail={user.email}
+        onBack={async () => {
+          await signOutUser();
+          setOnboardingStep('login');
+        }}
+        onCreateProfile={handleCreateProfile}
+      />
+    );
+  }
+
+  if (!hasCompletedOnboarding && !user) {
+    if (onboardingStep === 'login') {
+      return (
+        <LoginGateView
+          externalError={cloudSyncError}
+          onSignInWithGoogle={handleLoginGateGoogleSignIn}
+          onContinueLocally={() => setOnboardingStep('welcome')}
+        />
+      );
+    }
+
+    return (
+      <WelcomeOnboardingView
+        initialName={
+          localSnapshot.profile.displayName === 'Shadow Hunter'
+            ? ''
+            : localSnapshot.profile.displayName
+        }
+        initialAvatarId={localSnapshot.profile.avatarId}
+        initialPrefs={localSnapshot.profile.notificationPrefs}
+        isGoogleAccount={false}
+        onBack={() => setOnboardingStep('login')}
+        onCreateProfile={handleCreateProfile}
+      />
+    );
+  }
+
+  const rankAdvancement = getRankAdvancementInfo(profile.totalXp);
+  const rankTier = rankAdvancement.currentRank;
+  const nextRank = rankAdvancement.nextRank;
+  const levelInfo = getLevelProgress(profile.totalXp);
+  const streakMultiplier = getStreakMultiplier(profile.currentStreak);
+  const currentAvatar = getAvatarOption(profile.avatarId);
+
+  const getTaskQuestType = (task: DailyTask): QuestType =>
+    task.questType ?? (task.goalId === 'side_quest' ? 'side' : 'main');
+
+  const todayKey = getLocalDateKey();
+  const tasksForSelectedDate = tasks.filter((t) => t.scheduledDate === selectedDate);
+  const pendingSelectedTasks = tasksForSelectedDate.filter((t) => !t.completed);
+  const pendingMainQuests = pendingSelectedTasks.filter((t) => getTaskQuestType(t) === 'main');
+  const pendingSideQuests = pendingSelectedTasks.filter((t) => getTaskQuestType(t) === 'side');
+  const completedSelectedTasks = tasksForSelectedDate.filter((t) => t.completed);
+
+  const todayAllTasks = tasks.filter((t) => t.scheduledDate === todayKey && !t.isRecoveryQuest);
+  const todayPendingTasks = todayAllTasks.filter((t) => !t.completed);
+  const todayCompletedCount = todayAllTasks.filter((t) => t.completed).length;
+
+  const selectedDatePotentialPenalty = Math.min(
+    1000,
+    pendingSelectedTasks.reduce(
+      (sum, t) => sum + DIFFICULTY_TABLE[t.difficulty].penaltyXpLoss,
+      0
+    )
+  );
+
+  const rankProgressPct = rankAdvancement.rankProgressPercent;
+
+  const handleCompleteTask = async (task: DailyTask) => {
+    if (task.completed) return;
+
+    const prevLevel = getLevelProgress(profile.totalXp).level;
+    const prevRank = getRankFromXp(profile.totalXp).rank;
+    const isPenaltyActive = Boolean(profile.penalty?.active);
+
+    const { xp, rewardPoints } = calculateTaskReward(
+      task.difficulty,
+      profile.currentStreak,
+      isPenaltyActive
+    );
+
+    const parentGoal = goals.find((g) => g.id === task.goalId);
+    const goalCompletesNow = Boolean(
+      parentGoal && parentGoal.completedSteps + 1 >= parentGoal.totalSteps
+    );
+
+    const remainingTodayAfter = tasks.filter(
+      (t) =>
+        t.scheduledDate === todayKey &&
+        !t.isRecoveryQuest &&
+        !t.completed &&
+        t.id !== task.id
+    ).length;
+
+    let bonusXp = 0;
+    let bonusPts = 0;
+    let nextStreak = profile.currentStreak;
+    let nextLastActive = profile.lastActiveDate;
+
+    if (
+      task.scheduledDate === todayKey &&
+      !task.isRecoveryQuest &&
+      remainingTodayAfter === 0 &&
+      profile.lastActiveDate !== todayKey
+    ) {
+      nextStreak = profile.currentStreak + 1;
+      nextLastActive = todayKey;
+      bonusXp = 100;
+      bonusPts = 30;
+    } else if (profile.lastActiveDate !== todayKey && profile.currentStreak === 0) {
+      nextStreak = 1;
+      nextLastActive = todayKey;
+    }
+
+    let nextPenalty = profile.penalty;
+    let penaltiesClearedDelta = 0;
+    if (isPenaltyActive && profile.penalty && profile.penalty.mode !== 'dimension' && profile.penalty.mode !== 'choice') {
+      const nextRec = profile.penalty.recoveryCompleted + 1;
+      if (nextRec >= profile.penalty.recoveryTarget) {
+        nextPenalty = null;
+        penaltiesClearedDelta = 1;
+        bonusXp += Math.round(profile.penalty.xpDeducted * 0.5);
+      } else {
+        nextPenalty = {
+          ...profile.penalty,
+          recoveryCompleted: nextRec,
+        };
+      }
+    }
+
+    const totalXpGain = xp + bonusXp;
+    const totalPtsGain = rewardPoints + bonusPts;
+    const newTotalXp = profile.totalXp + totalXpGain;
+
+    // Auto-leveling attribute progression (flat 100 XP / level, rank-scaled payout)
+    const primaryStat = getTaskPrimaryStat(task, goals);
+    const statXpGain = getStatXpForDifficulty(task.difficulty);
+    const attrResult = awardAttributeXp(
+      profile.attributes ?? createInitialAttributes(),
+      primaryStat,
+      statXpGain
+    );
+    const nextRecentStatGains = appendRecentStatGain(profile.recentStatGains, {
+      taskTitle: task.title,
+      stat: primaryStat,
+      xp: statXpGain,
+      leveledUp: attrResult.leveledUp,
+      newLevel: attrResult.newLevel,
+    });
+
+    const nextDailyHistory = recordDailyActivity(profile.dailyHistory, todayKey, {
+      completedDelta: 1,
+      totalHint: todayAllTasks.length,
+      xpGainedDelta: totalXpGain,
+      streakValue: nextStreak,
+      rankCompleted: task.difficulty,
+      categoryCompleted: getTaskCategoryLabel(task, goals),
+    });
+
+    const draftProfile: CloudHunterProfile = {
+      ...profile,
+      hunterId: getHunterDisplayId(profile.uid, profile.hunterId),
+      totalXp: newTotalXp,
+      rewardPoints: profile.rewardPoints + totalPtsGain,
+      currentStreak: nextStreak,
+      longestStreak: Math.max(profile.longestStreak, nextStreak),
+      lastActiveDate: nextLastActive,
+      tasksCompleted: profile.tasksCompleted + 1,
+      goalsCompleted: profile.goalsCompleted + (goalCompletesNow ? 1 : 0),
+      penaltiesCleared: profile.penaltiesCleared + penaltiesClearedDelta,
+      penalty: nextPenalty,
+      dailyHistory: nextDailyHistory,
+      attributes: attrResult.nextAttributes,
+      recentStatGains: nextRecentStatGains,
+    };
+
+    const nextBadges = evaluateUnlockedBadges(draftProfile, task.difficulty);
+    draftProfile.unlockedBadgeIds = nextBadges;
+
+    if (isCloudMode && user) {
+      await completeCloudTask(
+        user.uid,
+        task,
+        xp,
+        rewardPoints,
+        parentGoal,
+        primaryStat,
+        statXpGain
+      );
+      await updateCloudProgression(user.uid, draftProfile);
+    } else {
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        profile: draftProfile,
+        tasks: prev.tasks.map((t) =>
+          t.id === task.id
+            ? {
+                ...t,
+                completed: true,
+                xpAwarded: xp,
+                rewardPointsAwarded: rewardPoints,
+                primaryStat,
+                statXpAwarded: statXpGain,
+              }
+            : t
+        ),
+        goals: prev.goals.map((g) =>
+          g.id === task.goalId
+            ? { ...g, completedSteps: Math.min(g.totalSteps, g.completedSteps + 1) }
+            : g
+        ),
+      }));
+    }
+
+    const newLevel = getLevelProgress(newTotalXp).level;
+    const newRank = getRankFromXp(newTotalXp).rank;
+    const streakBonusPct = Math.round((getStreakMultiplier(profile.currentStreak) - 1) * 100);
+    const statDef = ATTRIBUTE_DEFINITIONS[primaryStat];
+
+    // 1. Quest Complete (queued first)
+    notify({
+      type: 'quest_complete',
+      title: task.title,
+      body:
+        penaltiesClearedDelta > 0
+          ? `Quest cleared & recovery completed (+${bonusXp} bonus XP). +${statXpGain} ${primaryStat} XP gained.`
+          : `Quest objectives satisfied. +${statXpGain} ${primaryStat} XP applied automatically.`,
+      stats: {
+        xp: totalXpGain,
+        points: totalPtsGain,
+        countLabel: `+${statXpGain} ${primaryStat}`,
+        ...(streakBonusPct > 0 ? { streakBonusPct } : {}),
+      },
+    });
+
+    // 1b. Attribute Level-Up Pulse & Notification
+    if (attrResult.leveledUp) {
+      setPulsedStat(primaryStat);
+      if (pulseTimerRef.current !== null) {
+        window.clearTimeout(pulseTimerRef.current);
+      }
+      pulseTimerRef.current = window.setTimeout(() => {
+        setPulsedStat(null);
+      }, 2400);
+
+      notify({
+        type: 'level_up',
+        stamp: `${statDef.shortLabel} LEVEL UP`,
+        title: `${statDef.label} Lv ${attrResult.newLevel}`,
+        body: `${statDef.label} (${statDef.shortLabel}) rose from Lv ${attrResult.prevLevel} to Lv ${attrResult.newLevel} through consistent quest execution.`,
+        stats: {
+          fromLevel: attrResult.prevLevel,
+          toLevel: attrResult.newLevel,
+          countLabel: `+${statXpGain} ${statDef.shortLabel} XP`,
+        },
+      });
+    }
+
+    // 2. Level Up (queued second, requires tap)
+    if (newLevel > prevLevel) {
+      const msg = `Reached Level ${newLevel}. Your capacity and discipline continue to rise.`;
+      notify({
+        type: 'level_up',
+        title: 'Level Up',
+        body: msg,
+        stats: {
+          fromLevel: prevLevel,
+          toLevel: newLevel,
+          xp: totalXpGain,
+        },
+      });
+      dispatchSystemNotification('Level Up', msg);
+    }
+
+    // 3. Rank Up (queued third, requires tap)
+    if (newRank !== prevRank) {
+      const rankTitle = getRankFromXp(newTotalXp).title;
+      const msg = `Ascended to ${newRank}-Rank (${rankTitle})!`;
+      notify({
+        type: 'rank_up',
+        title: `${newRank}-Rank Ascension`,
+        body: msg,
+        stats: { countLabel: `${newRank}-Rank` },
+      });
+      dispatchSystemNotification('Rank Ascension', msg);
+    }
+
+    // 4. Title & Badge unlocks (queued fourth)
+    emitNewlyUnlockedRewards(profile, draftProfile, prevLevel, prevRank, newLevel, newRank);
+
+    // 5. Streak milestones (3, 7, 10)
+    if (
+      nextStreak > profile.currentStreak &&
+      (nextStreak === 3 || nextStreak === 7 || nextStreak === 10)
+    ) {
+      notify({
+        type: 'info',
+        stamp: 'STREAK MILESTONE',
+        title: `${nextStreak}-Day Streak Reached`,
+        body: `Consecutive daily completions reached ${nextStreak} days. XP streak bonus is now +${Math.min(50, nextStreak * 5)}%.`,
+        stats: { streakBonusPct: Math.min(50, nextStreak * 5) },
+      });
+    }
+
+    // 6. Goal Completed
+    if (goalCompletesNow && parentGoal) {
+      notify({
+        type: 'quest_complete',
+        stamp: 'GOAL COMPLETED',
+        title: parentGoal.title,
+        body: `All steps for "${parentGoal.title}" cleared. A new Shadow Soldier can now be viewed in your Shadow Army.`,
+      });
+    }
+  };
+
+  const notifyPenaltyJudgment = (
+    missedCount: number,
+    xpAtStake: number,
+    currentTotalXp: number
+  ) => {
+    const deductAmount = Math.min(currentTotalXp, xpAtStake);
+    notify({
+      type: 'penalty',
+      stamp: 'WARNING',
+      title: 'Penalty Judgment Triggered',
+      body: `${missedCount} missed quests recorded. Choose to deduct -${deductAmount} XP immediately or enter the 30-minute Penalty Dimension.`,
+      stats: {
+        penaltyXp: deductAmount,
+        countLabel: '3 / 3 Misses',
+      },
+      actions: [
+        {
+          id: 'deduct_xp',
+          label: `Deduct from XP (-${deductAmount} XP)`,
+          sublabel: 'Clear warning immediately via XP penalty',
+          tone: 'danger',
+          onSelect: async () => {
+            await handleChooseDeductXp();
+          },
+        },
+        {
+          id: 'enter_dimension',
+          label: 'Enter Penalty Dimension',
+          sublabel: '30-minute survival trial · 0 XP lost if cleared',
+          tone: 'primary',
+          onSelect: async () => {
+            await handleChoosePenaltyDimension();
+          },
+        },
+      ],
+    });
+  };
+
+  const handleMarkTaskMissed = async (task: DailyTask) => {
+    if (task.completed) return;
+    if (task.scheduledDate === todayKey && !task.isRecoveryQuest) {
+      incrementTodayMissedCount();
+    }
+
+    const nextDailyHistory = recordDailyActivity(profile.dailyHistory, todayKey, {
+      missedDelta: 1,
+      totalHint: todayAllTasks.length,
+      rankMissed: task.difficulty,
+      categoryMissed: getTaskCategoryLabel(task, goals),
+    });
+
+    if (profile.streakShields > 0) {
+      const shieldedProfile: CloudHunterProfile = {
+        ...profile,
+        streakShields: profile.streakShields - 1,
+        dailyHistory: nextDailyHistory,
+      };
+      if (isCloudMode && user) {
+        await deleteCloudTask(user.uid, task.id);
+        await updateCloudProgression(user.uid, shieldedProfile);
+      } else {
+        commitLocalSnapshot((prev) => ({
+          ...prev,
+          profile: shieldedProfile,
+          tasks: prev.tasks.filter((t) => t.id !== task.id),
+        }));
+      }
+      notify({
+        type: 'info',
+        stamp: 'SHIELD CONSUMED',
+        title: 'Streak Shield Activated',
+        body: `Absorbed missed quest "${task.title}" with 0 XP loss and preserved your streak.`,
+      });
+      return;
+    }
+
+    const loss = DIFFICULTY_TABLE[task.difficulty].penaltyXpLoss;
+    const existingPenalty = profile.penalty;
+
+    if (existingPenalty?.mode === 'dimension') {
+      const nextRanks = [...(existingPenalty.missedRanks ?? []), task.difficulty].slice(-20);
+      const nextPenalty: PenaltyState = {
+        ...existingPenalty,
+        missedTasksCount: existingPenalty.missedTasksCount + 1,
+        missedRanks: nextRanks,
+        pendingPenaltyXp: Math.min(1000, (existingPenalty.pendingPenaltyXp ?? 0) + loss),
+      };
+      const hadStreak = profile.currentStreak;
+      const nextProfile: CloudHunterProfile = {
+        ...profile,
+        currentStreak: 0,
+        penalty: nextPenalty,
+        dailyHistory: nextDailyHistory,
+      };
+      latestProfileRef.current = nextProfile;
+      if (isCloudMode && user) {
+        await deleteCloudTask(user.uid, task.id);
+        await updateCloudProgression(user.uid, nextProfile);
+      } else {
+        commitLocalSnapshot((prev) => ({
+          ...prev,
+          profile: nextProfile,
+          tasks: prev.tasks.filter((t) => t.id !== task.id),
+        }));
+      }
+      setPenaltyModalOpen(true);
+      notify({
+        type: 'quest_fail',
+        title: task.title,
+        body: 'Quest missed while Penalty Dimension is active. Clear 1 option before the 30-minute timer expires.',
+        stats: { penaltyXp: loss },
+      });
+      if (hadStreak > 0) {
+        notify({
+          type: 'warning',
+          stamp: 'STREAK BROKEN',
+          title: 'Streak Broken',
+          body: `Your ${hadStreak}-day streak has reset to 0.`,
+        });
+      }
+      return;
+    }
+
+    const prevWarnings =
+      existingPenalty?.mode === 'warning' || existingPenalty?.mode === 'choice'
+        ? existingPenalty.missedTasksCount
+        : 0;
+    const prevPendingXp =
+      existingPenalty?.mode === 'warning' || existingPenalty?.mode === 'choice'
+        ? (existingPenalty.pendingPenaltyXp ?? 0)
+        : 0;
+    const prevRanks =
+      (existingPenalty?.mode === 'warning' || existingPenalty?.mode === 'choice') &&
+      Array.isArray(existingPenalty.missedRanks)
+        ? existingPenalty.missedRanks
+        : [];
+
+    const totalMissed = prevWarnings + 1;
+    const totalPendingXp = Math.min(1000, prevPendingXp + loss);
+    const combinedRanks = [...prevRanks, task.difficulty].slice(-20);
+
+    if (totalMissed >= 3) {
+      const choicePenalty: PenaltyState = {
+        active: true,
+        mode: 'choice',
+        triggeredDate: todayKey,
+        missedTasksCount: totalMissed,
+        missedRanks: combinedRanks,
+        xpDeducted: 0,
+        pendingPenaltyXp: totalPendingXp,
+        recoveryTarget: 1,
+        recoveryCompleted: 0,
+        reason: `Missed ${totalMissed} pending quests. Choose XP deduction or enter the Penalty Dimension.`,
+      };
+      const hadStreak = profile.currentStreak;
+      const nextProfile: CloudHunterProfile = {
+        ...profile,
+        currentStreak: 0,
+        penalty: choicePenalty,
+        dailyHistory: nextDailyHistory,
+      };
+      latestProfileRef.current = nextProfile;
+      if (isCloudMode && user) {
+        await deleteCloudTask(user.uid, task.id);
+        await updateCloudProgression(user.uid, nextProfile);
+      } else {
+        commitLocalSnapshot((prev) => ({
+          ...prev,
+          profile: nextProfile,
+          tasks: prev.tasks.filter((t) => t.id !== task.id),
+        }));
+      }
+      const msg = `3 missed quests reached (${totalPendingXp} XP at stake). Choose XP deduction or enter the Penalty Dimension.`;
+      notify({
+        type: 'quest_fail',
+        title: task.title,
+        body: `Quest missed. Pending misses: ${totalMissed}/3.`,
+        stats: { penaltyXp: loss },
+      });
+      if (hadStreak > 0) {
+        notify({
+          type: 'warning',
+          stamp: 'STREAK BROKEN',
+          title: 'Streak Broken',
+          body: `Your ${hadStreak}-day streak has reset to 0.`,
+        });
+      }
+      notifyPenaltyJudgment(totalMissed, totalPendingXp, nextProfile.totalXp);
+      dispatchSystemNotification('Penalty Judgment Triggered', msg);
+      return;
+    }
+
+    const warningPenalty: PenaltyState = {
+      active: false,
+      mode: 'warning',
+      triggeredDate: todayKey,
+      missedTasksCount: totalMissed,
+      missedRanks: combinedRanks,
+      xpDeducted: 0,
+      pendingPenaltyXp: totalPendingXp,
+      recoveryTarget: 1,
+      recoveryCompleted: 0,
+      reason: `${totalMissed}/3 missed quest warnings (${totalPendingXp} XP at stake).`,
+    };
+    const nextProfile: CloudHunterProfile = {
+      ...profile,
+      penalty: warningPenalty,
+      dailyHistory: nextDailyHistory,
+    };
+    latestProfileRef.current = nextProfile;
+    if (isCloudMode && user) {
+      await deleteCloudTask(user.uid, task.id);
+      await updateCloudProgression(user.uid, nextProfile);
+    } else {
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        profile: nextProfile,
+        tasks: prev.tasks.filter((t) => t.id !== task.id),
+      }));
+    }
+    notify({
+      type: 'quest_fail',
+      title: task.title,
+      body: `Pending misses: ${totalMissed}/3. Missing 3 quests triggers Penalty Judgment (${totalPendingXp} XP at stake).`,
+      stats: {
+        penaltyXp: loss,
+        countLabel: `Pending misses: ${totalMissed}/3`,
+      },
+    });
+  };
+
+  const handleChooseDeductXp = async () => {
+    const curProfile = latestProfileRef.current;
+    const stake = curProfile.penalty?.pendingPenaltyXp ?? 150;
+    const deducted = Math.min(curProfile.totalXp, stake);
+    const hadStreak = curProfile.currentStreak;
+    const nextDailyHistory = recordDailyActivity(curProfile.dailyHistory, todayKey, {
+      xpLostDelta: deducted,
+    });
+    const nextProfile: CloudHunterProfile = {
+      ...curProfile,
+      totalXp: Math.max(0, curProfile.totalXp - deducted),
+      currentStreak: 0,
+      penalty: null,
+      dailyHistory: nextDailyHistory,
+    };
+    latestProfileRef.current = nextProfile;
+
+    if (isCloudMode && user) {
+      await updateCloudProgression(user.uid, nextProfile);
+    } else {
+      commitLocalSnapshot((prev) => ({ ...prev, profile: nextProfile }));
+    }
+
+    setPenaltyModalOpen(false);
+    notify({
+      type: 'quest_fail',
+      stamp: 'PENALTY PAID',
+      title: 'XP Penalty Deducted',
+      body: `-${deducted} XP deducted from total XP. Warning counter reset to 0/3.`,
+      stats: { penaltyXp: deducted },
+    });
+    if (hadStreak > 0) {
+      notify({
+        type: 'warning',
+        stamp: 'STREAK BROKEN',
+        title: 'Streak Broken',
+        body: `Your ${hadStreak}-day streak has reset to 0.`,
+      });
+    }
+  };
+
+  const handleChoosePenaltyDimension = async () => {
+    const curProfile = latestProfileRef.current;
+    const current = curProfile.penalty;
+    const expiresAt = Date.now() + PENALTY_DIMENSION_DURATION_MS;
+    const nextDailyHistory = recordDailyActivity(curProfile.dailyHistory, todayKey, {
+      penaltyDimensionsEnteredDelta: 1,
+    });
+    const nextPenalty: PenaltyState = {
+      active: true,
+      mode: 'dimension',
+      triggeredDate: current?.triggeredDate ?? todayKey,
+      missedTasksCount: current?.missedTasksCount ?? 3,
+      missedRanks: current?.missedRanks ?? ['D', 'D', 'D'],
+      xpDeducted: 0,
+      pendingPenaltyXp: current?.pendingPenaltyXp ?? 0,
+      recoveryTarget: 1,
+      recoveryCompleted: 0,
+      reason: 'Penalty Dimension entered. Complete 1 trial within 30 minutes to escape.',
+      dimensionExpiresAt: expiresAt,
+      dimensionSystemTask: null,
+      dimensionPartnerTask: null,
+    };
+    const nextProfile: CloudHunterProfile = {
+      ...curProfile,
+      penalty: nextPenalty,
+      dailyHistory: nextDailyHistory,
+    };
+    latestProfileRef.current = nextProfile;
+
+    if (isCloudMode && user) {
+      await updateCloudProgression(user.uid, nextProfile);
+    } else {
+      commitLocalSnapshot((prev) => ({ ...prev, profile: nextProfile }));
+    }
+
+    setPenaltyModalOpen(true);
+    notify({
+      type: 'warning',
+      stamp: 'PENALTY DIMENSION',
+      title: 'Entered Penalty Dimension',
+      body: 'Shared 30-minute timer started. Complete 1 System, Fixed, or Partner task to keep your XP.',
+      stats: { countLabel: '30:00 Timer' },
+    });
+  };
+
+  const handleAbandonDimension = async () => {
+    const curProfile = latestProfileRef.current;
+    const stake = curProfile.penalty?.pendingPenaltyXp ?? 150;
+    const deducted = Math.min(curProfile.totalXp, stake);
+    const hadStreak = curProfile.currentStreak;
+    const nextDailyHistory = recordDailyActivity(curProfile.dailyHistory, todayKey, {
+      xpLostDelta: deducted,
+    });
+    const nextProfile: CloudHunterProfile = {
+      ...curProfile,
+      totalXp: Math.max(0, curProfile.totalXp - deducted),
+      currentStreak: 0,
+      penalty: null,
+      dailyHistory: nextDailyHistory,
+    };
+    latestProfileRef.current = nextProfile;
+
+    if (isCloudMode && user) {
+      await updateCloudProgression(user.uid, nextProfile);
+    } else {
+      commitLocalSnapshot((prev) => ({ ...prev, profile: nextProfile }));
+    }
+
+    setPenaltyModalOpen(false);
+    notify({
+      type: 'quest_fail',
+      stamp: 'PENALTY FAILED',
+      title: 'Penalty Trial Abandoned',
+      body: `Penalty trial abandoned. -${deducted} XP deducted from total XP.`,
+      stats: { penaltyXp: deducted },
+    });
+    if (hadStreak > 0) {
+      notify({
+        type: 'warning',
+        stamp: 'STREAK BROKEN',
+        title: 'Streak Broken',
+        body: `Your ${hadStreak}-day streak has reset to 0.`,
+      });
+    }
+  };
+
+  const handleDrawPartnerTask = async (): Promise<string | null> => {
+    const bank = sanitizePartnerTaskBank(profile.partnerTaskBank);
+    if (bank.length === 0 || !profile.penalty || profile.penalty.mode !== 'dimension') {
+      return null;
+    }
+    if (profile.penalty.dimensionPartnerTask) {
+      return profile.penalty.dimensionPartnerTask;
+    }
+    const picked = bank[Math.floor(Math.random() * bank.length)];
+    const nextProfile: CloudHunterProfile = {
+      ...profile,
+      penalty: {
+        ...profile.penalty,
+        dimensionPartnerTask: picked,
+      },
+    };
+    latestProfileRef.current = nextProfile;
+    if (isCloudMode && user) {
+      await updateCloudProgression(user.uid, nextProfile);
+    } else {
+      commitLocalSnapshot((prev) => ({ ...prev, profile: nextProfile }));
+    }
+    return picked;
+  };
+
+  const handleCompleteDimensionTask = async (taskTitle: string) => {
+    const prevLevel = getLevelProgress(profile.totalXp).level;
+    const prevRank = getRankFromXp(profile.totalXp).rank;
+    const draftProfile: CloudHunterProfile = {
+      ...profile,
+      penaltiesCleared: profile.penaltiesCleared + 1,
+      penalty: null,
+    };
+    draftProfile.unlockedBadgeIds = evaluateUnlockedBadges(draftProfile);
+    latestProfileRef.current = draftProfile;
+
+    if (isCloudMode && user) {
+      await updateCloudProgression(user.uid, draftProfile);
+    } else {
+      commitLocalSnapshot((prev) => ({ ...prev, profile: draftProfile }));
+    }
+
+    setPenaltyModalOpen(false);
+    const msg = `Completed "${taskTitle}" and escaped the Penalty Dimension with 0 XP lost.`;
+    notify({
+      type: 'quest_complete',
+      stamp: 'PENALTY CLEARED',
+      title: 'Penalty Dimension Cleared',
+      body: msg,
+    });
+    emitNewlyUnlockedRewards(profile, draftProfile, prevLevel, prevRank, prevLevel, prevRank);
+    dispatchSystemNotification('Penalty Dimension Cleared', msg);
+  };
+
+  const handleSaveGoal = async (
+    goalData: { title: string; category: Goal['category']; targetDays: number },
+    steps: Array<{ title: string; difficulty: TaskDifficulty; dayOffset: number }>
+  ) => {
+    if (isCloudMode && user) {
+      await createCloudGoalWithTasks(user.uid, goalData, steps);
+    } else {
+      const goalId = makeId('goal');
+      const newGoal: Goal = {
+        id: goalId,
+        title: goalData.title,
+        category: goalData.category,
+        targetDays: goalData.targetDays,
+        completedSteps: 0,
+        totalSteps: steps.length,
+        createdAt: new Date().toISOString(),
+      };
+      const baseDate = new Date();
+      const newTasks: DailyTask[] = steps.map((s) => {
+        const d = new Date(baseDate);
+        d.setDate(baseDate.getDate() + s.dayOffset);
+        return {
+          id: makeId('task'),
+          goalId,
+          questType: 'main',
+          title: s.title,
+          difficulty: s.difficulty,
+          scheduledDate: getLocalDateKey(d),
+          completed: false,
+          isRecoveryQuest: false,
+          primaryStat: inferPrimaryStat(s.title, goalData.category, 'main'),
+        };
+      });
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        goals: [newGoal, ...prev.goals],
+        tasks: [...newTasks, ...prev.tasks],
+      }));
+    }
+    setActiveTab('quests');
+    setQuestWeekOffset(0);
+    setSelectedDate(todayKey);
+    notify({
+      type: 'info',
+      stamp: 'GOAL CREATED',
+      title: 'Goal Created',
+      body: `"${goalData.title}" activated with ${steps.length} daily quests.`,
+      stats: { countLabel: `${steps.length} Quests` },
+    });
+    const bossStep = steps.find((s) => s.difficulty === 'S');
+    if (bossStep) {
+      notify({
+        type: 'title_badge',
+        stamp: 'BOSS QUEST',
+        title: 'Boss Quest Unlocked',
+        body: `S-Rank milestone "${bossStep.title.replace(/^\[BOSS\]\s*/i, '')}" scheduled for ${goalData.title}.`,
+        stats: { countLabel: 'S-Rank Boss' },
+      });
+    }
+  };
+
+  const handleQuickAddTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanTitle = quickTaskTitle.trim();
+    if (!cleanTitle) return;
+
+    if (quickQuestType === 'side') {
+      const resolvedStat =
+        quickTaskStat === 'AUTO'
+          ? inferPrimaryStat(cleanTitle, 'Side Quest', 'side')
+          : quickTaskStat;
+      if (isCloudMode && user) {
+        await createCloudTask(user.uid, {
+          goalId: 'side_quest',
+          questType: 'side',
+          title: cleanTitle,
+          difficulty: quickTaskDifficulty,
+          scheduledDate: selectedDate,
+          isRecoveryQuest: false,
+          primaryStat: resolvedStat,
+        });
+      } else {
+        const newTask: DailyTask = {
+          id: makeId('task'),
+          goalId: 'side_quest',
+          questType: 'side',
+          title: cleanTitle,
+          difficulty: quickTaskDifficulty,
+          scheduledDate: selectedDate,
+          completed: false,
+          isRecoveryQuest: false,
+          primaryStat: resolvedStat,
+        };
+        commitLocalSnapshot((prev) => ({
+          ...prev,
+          tasks: [newTask, ...prev.tasks],
+        }));
+      }
+      setQuickTaskTitle('');
+      setQuickTaskStat('AUTO');
+      return;
+    }
+
+    const targetGoalId = quickTaskGoalId || goals[0]?.id;
+    if (!targetGoalId) {
+      await handleSaveGoal(
+        { title: 'Daily Habits', category: 'Skill', targetDays: 30 },
+        [{ title: cleanTitle, difficulty: quickTaskDifficulty, dayOffset: 0 }]
+      );
+      setQuickTaskTitle('');
+      setQuickTaskStat('AUTO');
+      return;
+    }
+
+    const targetGoalCategory = goals.find((g) => g.id === targetGoalId)?.category;
+    const resolvedStat =
+      quickTaskStat === 'AUTO'
+        ? inferPrimaryStat(cleanTitle, targetGoalCategory, 'main')
+        : quickTaskStat;
+
+    if (isCloudMode && user) {
+      await createCloudTask(user.uid, {
+        goalId: targetGoalId,
+        questType: 'main',
+        title: cleanTitle,
+        difficulty: quickTaskDifficulty,
+        scheduledDate: selectedDate,
+        isRecoveryQuest: false,
+        primaryStat: resolvedStat,
+      });
+    } else {
+      const newTask: DailyTask = {
+        id: makeId('task'),
+        goalId: targetGoalId,
+        questType: 'main',
+        title: cleanTitle,
+        difficulty: quickTaskDifficulty,
+        scheduledDate: selectedDate,
+        completed: false,
+        isRecoveryQuest: false,
+        primaryStat: resolvedStat,
+      };
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        tasks: [newTask, ...prev.tasks],
+        goals: prev.goals.map((g) =>
+          g.id === targetGoalId ? { ...g, totalSteps: g.totalSteps + 1 } : g
+        ),
+      }));
+    }
+    setQuickTaskTitle('');
+    setQuickTaskStat('AUTO');
+  };
+
+  const handleDeleteTask = async (taskId: string) => {
+    if (isCloudMode && user) {
+      await deleteCloudTask(user.uid, taskId);
+    } else {
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        tasks: prev.tasks.filter((t) => t.id !== taskId),
+      }));
+    }
+  };
+
+  const handleShiftTask = async (task: DailyTask, targetDateKey: string) => {
+    if (task.completed || task.scheduledDate === targetDateKey) return;
+    if (isCloudMode && user) {
+      await updateCloudTaskDetails(user.uid, task.id, { scheduledDate: targetDateKey });
+    } else {
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) =>
+          t.id === task.id ? { ...t, scheduledDate: targetDateKey } : t
+        ),
+      }));
+    }
+    notify({
+      type: 'info',
+      stamp: 'SHIFTED',
+      title: `Moved to ${formatShortDateLabel(targetDateKey, todayKey)}`,
+      body: `"${task.title}" has been rescheduled without a missed-quest penalty.`,
+    });
+  };
+
+  const handleShiftTasksBulk = async (
+    updates: Array<{ taskId: string; scheduledDate: string }>
+  ) => {
+    const validUpdates = updates.filter((u) => {
+      const existing = tasks.find((t) => t.id === u.taskId);
+      return existing && !existing.completed && existing.scheduledDate !== u.scheduledDate;
+    });
+    if (validUpdates.length === 0) return;
+
+    if (isCloudMode && user) {
+      await rescheduleCloudTasks(user.uid, validUpdates);
+    } else {
+      const map = new Map(validUpdates.map((u) => [u.taskId, u.scheduledDate]));
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) =>
+          map.has(t.id) ? { ...t, scheduledDate: map.get(t.id)! } : t
+        ),
+      }));
+    }
+    notify({
+      type: 'info',
+      stamp: 'RESCHEDULED',
+      title: `Shifted ${validUpdates.length} Task${validUpdates.length === 1 ? '' : 's'}`,
+      body: 'Missed long-term goal tasks were spread across this week.',
+    });
+  };
+
+  const handleRestructureGoalNow = async (goalId: string) => {
+    const targetGoals = goals.filter((g) => g.id === goalId);
+    const plans = analyzeAndRestructureDelayedGoals({
+      goals: targetGoals,
+      tasks,
+      todayKey,
+    });
+    const moves = plans.flatMap((p) =>
+      p.rescheduledTasks.map((m) => ({
+        taskId: m.taskId,
+        scheduledDate: m.newDate,
+      }))
+    );
+    if (moves.length === 0) return;
+
+    if (isCloudMode && user) {
+      await rescheduleCloudTasks(user.uid, moves);
+    } else {
+      const map = new Map(moves.map((m) => [m.taskId, m.scheduledDate]));
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) =>
+          map.has(t.id) ? { ...t, scheduledDate: map.get(t.id)! } : t
+        ),
+      }));
+    }
+    const plan = plans[0];
+    notify({
+      type: 'info',
+      stamp: 'GOAL RESTRUCTURED',
+      title: `Rebalanced "${plan.goalTitle}"`,
+      body:
+        plan.extendedDays > 0
+          ? `Moved ${plan.movedTaskCount} task(s) from today through ${plan.targetEndDate} (+${plan.extendedDays}d buffer).`
+          : `Moved ${plan.movedTaskCount} task(s) evenly to finish by ${plan.targetEndDate}.`,
+    });
+  };
+
+  const handleSplitTask = async (
+    task: DailyTask,
+    sessions: SplitTaskSessionDraft[]
+  ) => {
+    if (task.completed || sessions.length < 2) return;
+    const [firstSession, ...extraSessions] = sessions;
+    const parentGoal = goals.find((g) => g.id === task.goalId);
+
+    if (isCloudMode && user) {
+      await splitCloudTask(user.uid, task, firstSession, extraSessions, parentGoal);
+    } else {
+      const qType: QuestType =
+        task.questType ?? (task.goalId === 'side_quest' ? 'side' : 'main');
+      const resolvedStat = getTaskPrimaryStat(task, goals);
+      const newTaskItems: DailyTask[] = extraSessions.map((session) => ({
+        id: makeId('task'),
+        goalId: task.goalId,
+        questType: qType,
+        title: session.title.trim().slice(0, 160),
+        difficulty: session.difficulty,
+        scheduledDate: session.scheduledDate,
+        completed: false,
+        isRecoveryQuest: Boolean(task.isRecoveryQuest),
+        xpAwarded: 0,
+        rewardPointsAwarded: 0,
+        primaryStat: resolvedStat,
+        statXpAwarded: 0,
+      }));
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        goals: parentGoal
+          ? prev.goals.map((g) =>
+              g.id === parentGoal.id
+                ? { ...g, totalSteps: Math.min(1000, g.totalSteps + extraSessions.length) }
+                : g
+            )
+          : prev.goals,
+        tasks: [
+          ...prev.tasks.map((t) =>
+            t.id === task.id
+              ? {
+                  ...t,
+                  title: firstSession.title.trim().slice(0, 160),
+                  difficulty: firstSession.difficulty,
+                  scheduledDate: firstSession.scheduledDate,
+                }
+              : t
+          ),
+          ...newTaskItems,
+        ],
+      }));
+    }
+
+    notify({
+      type: 'info',
+      stamp: 'QUEST SPLIT',
+      title: `Split into ${sessions.length} Sessions`,
+      body: `"${firstSession.title}" and ${extraSessions.length} more session${extraSessions.length === 1 ? '' : 's'} scheduled.`,
+    });
+  };
+
+  const handleExtendTask = async (
+    task: DailyTask,
+    patch: { title: string; difficulty: TaskDifficulty }
+  ) => {
+    if (task.completed) return;
+    if (isCloudMode && user) {
+      await updateCloudTaskDetails(user.uid, task.id, {
+        title: patch.title,
+        difficulty: patch.difficulty,
+      });
+    } else {
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) =>
+          t.id === task.id
+            ? {
+                ...t,
+                title: patch.title.trim().slice(0, 160),
+                difficulty: patch.difficulty,
+              }
+            : t
+        ),
+      }));
+    }
+    notify({
+      type: 'info',
+      stamp: 'TIME UPDATED',
+      title: `Updated to ${patch.difficulty}-Rank`,
+      body: `Allocated ${DIFFICULTY_TABLE[patch.difficulty].estimatedMinutes} for "${patch.title}".`,
+    });
+  };
+
+  const handleDeleteGoal = async (goalId: string) => {
+    if (isCloudMode && user) {
+      await deleteCloudGoalAndTasks(user.uid, goalId, tasks);
+    } else {
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        goals: prev.goals.filter((g) => g.id !== goalId),
+        tasks: prev.tasks.filter((t) => t.goalId !== goalId),
+      }));
+    }
+  };
+
+  const handleRedeemReward = async (reward: RewardItem) => {
+    if (profile.rewardPoints < reward.cost) {
+      notify({
+        type: 'warning',
+        stamp: 'INSUFFICIENT POINTS',
+        title: 'Not Enough Reward Points',
+        body: `Need ${reward.cost - profile.rewardPoints} more Reward Points to redeem "${reward.title}".`,
+        stats: { countLabel: `${profile.rewardPoints}/${reward.cost} pts` },
+      });
+      return;
+    }
+    const isShield = reward.category === 'System Buff';
+
+    const nextProfile: CloudHunterProfile = {
+      ...profile,
+      rewardPoints: profile.rewardPoints - reward.cost,
+      streakShields: isShield ? profile.streakShields + 1 : profile.streakShields,
+    };
+
+    if (isCloudMode && user) {
+      await redeemCloudReward(user.uid, reward);
+      await updateCloudProgression(user.uid, nextProfile);
+    } else {
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        profile: nextProfile,
+        rewards: prev.rewards.map((r) =>
+          r.id === reward.id ? { ...r, redeemedCount: r.redeemedCount + 1 } : r
+        ),
+      }));
+    }
+
+    notify({
+      type: 'info',
+      stamp: 'REWARD REDEEMED',
+      title: 'Reward Redeemed',
+      body: isShield
+        ? `Redeemed "${reward.title}" for ${reward.cost} pts. Streak Shields held: ${nextProfile.streakShields}.`
+        : `Redeemed "${reward.title}" for ${reward.cost} pts. Enjoy your earned leisure.`,
+      stats: { countLabel: `-${reward.cost} pts` },
+    });
+  };
+
+  const handleCreateReward = async (reward: Omit<RewardItem, 'id' | 'redeemedCount'>) => {
+    if (isCloudMode && user) {
+      await createCloudReward(user.uid, reward);
+    } else {
+      const newReward: RewardItem = {
+        ...reward,
+        id: makeId('reward'),
+        redeemedCount: 0,
+      };
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        rewards: [newReward, ...prev.rewards],
+      }));
+    }
+  };
+
+  const handleDeleteReward = async (rewardId: string) => {
+    if (isCloudMode && user) {
+      await deleteCloudReward(user.uid, rewardId);
+    } else {
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        rewards: prev.rewards.filter((r) => r.id !== rewardId),
+      }));
+    }
+  };
+
+  const handleUpdateSettings = async (settings: {
+    displayName: string;
+    equippedTitle: string;
+    avatarId: AvatarId;
+    notificationPrefs: NotificationPrefs;
+  }) => {
+    if (isCloudMode && user) {
+      try {
+        await updateCloudProfileSettings(user.uid, settings);
+      } catch (err) {
+        showToast(
+          'Cloud Save Failed',
+          err instanceof Error ? err.message : 'Unable to save profile updates to cloud.',
+          'penalty'
+        );
+        throw err;
+      }
+    } else {
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        profile: {
+          ...prev.profile,
+          displayName: settings.displayName,
+          equippedTitle: settings.equippedTitle,
+          avatarId: settings.avatarId,
+          notificationPrefs: settings.notificationPrefs,
+        },
+      }));
+    }
+  };
+
+  const handleSignIn = async () => {
+    try {
+      setCloudSyncError(null);
+      await signInWithGoogle();
+    } catch (err) {
+      showToast(
+        'Sign-In Notice',
+        err instanceof Error ? err.message : 'Unable to complete Google sign-in.',
+        'penalty'
+      );
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOutUser();
+  };
+
+  const handleResetProgress = async () => {
+    const today = getLocalDateKey();
+    try {
+      if (isCloudMode && user) {
+        await resetCloudUserProgress(user.uid, profile, goals, tasks, rewards, evaluations);
+      } else {
+        const starter = buildStarterLocalSnapshot();
+        const resetLocal: LocalSnapshot = {
+          ...starter,
+          evaluations: [],
+          profile: {
+            ...starter.profile,
+            displayName: profile.displayName,
+            avatarId: profile.avatarId,
+            notificationPrefs: profile.notificationPrefs,
+            partnerTaskBank: profile.partnerTaskBank ?? [],
+          },
+        };
+        commitLocalSnapshot(resetLocal);
+        localStorage.setItem(ONBOARDING_DONE_KEY, 'true');
+      }
+      resetTodayMissedCount();
+      autoEvalAttemptedKeyRef.current = '';
+      setDismissedEvalIds([]);
+      setQuickTaskGoalId('');
+      setQuestWeekOffset(0);
+      setSelectedDate(today);
+      setPenaltyModalOpen(false);
+      showToast(
+        'Progress Reset',
+        'Returned to Level 1 (E-Rank) with fresh starter quests.',
+        'penalty'
+      );
+    } catch (err) {
+      showToast(
+        'Reset Failed',
+        err instanceof Error ? err.message : 'Unable to reset progress right now.',
+        'penalty'
+      );
+      throw err;
+    }
+  };
+
+  const handlePublishCard = async (): Promise<string | null> => {
+    if (!isCloudMode || !user) return null;
+    return publishHunterCard(user.uid, profile);
+  };
+
+  const handleQuickPushTest = async () => {
+    const remainingCount = todayPendingTasks.length;
+    const title = 'End-of-Day Progress Check-In';
+    const body =
+      remainingCount > 0
+        ? `${remainingCount} quest(s) left today. Log your progress before rollover.`
+        : 'All quests logged today! Review your streak & rank progress.';
+    const res = await dispatchSystemNotification(title, body, 'arise-eod-manual');
+    if (res.needsIOSInstall) {
+      showToast('iOS Web Push Setup', res.reason || body, 'info');
+    }
+    setEodModalOpen(true);
+  };
+
+  const handleRunMonthlyEvaluationManual = async () => {
+    await executeMonthlyEvaluation('manual');
+  };
+
+  const handleAcceptEvaluationBossQuest = async (record: SystemEvaluationRecord) => {
+    if (record.bossQuestAdded) return;
+    const bossTitle = `[BOSS] ${record.aiResult.boss_quest.title}`.slice(0, 160);
+
+    if (isCloudMode && user) {
+      await createCloudTask(user.uid, {
+        goalId: 'side_quest',
+        questType: 'side',
+        title: bossTitle,
+        difficulty: 'S',
+        scheduledDate: todayKey,
+        isRecoveryQuest: false,
+      });
+      await markCloudEvaluationBossAdded(user.uid, record.id);
+    } else {
+      const bossTask: DailyTask = {
+        id: makeId('task'),
+        goalId: 'side_quest',
+        questType: 'side',
+        title: bossTitle,
+        difficulty: 'S',
+        scheduledDate: todayKey,
+        completed: false,
+        isRecoveryQuest: false,
+      };
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        tasks: [bossTask, ...prev.tasks],
+        evaluations: (prev.evaluations ?? []).map((ev) =>
+          ev.id === record.id ? { ...ev, bossQuestAdded: true } : ev
+        ),
+      }));
+    }
+
+    setActiveTab('quests');
+    setQuestWeekOffset(0);
+    setSelectedDate(todayKey);
+    notify({
+      type: 'title_badge',
+      stamp: 'BOSS QUEST',
+      title: 'Boss Quest Unlocked',
+      body: `"${bossTitle}" added to today's S-Rank Quests.`,
+      stats: { countLabel: 'S-Rank Boss' },
+    });
+  };
+
+  const handlePrepareGoalPlan = async (params: {
+    goalTitle: string;
+    category: Goal['category'];
+    targetDays: number;
+    pastedOutlineItems: string[];
+    onPhaseChange?: (phase: 'clarify' | 'lookup') => void;
+  }): Promise<PreparedGoalPlanPayload> => {
+    const pastedOutlineItems = params.pastedOutlineItems ?? [];
+    const fallbackQuestions = buildDeterministicClarifyQuestions({
+      goalTitle: params.goalTitle,
+      mode: detectGoalBreakdownMode(params.goalTitle),
+      hasPastedOutline: pastedOutlineItems.length > 0,
+    });
+    const typedQuantity = extractUserTypedQuantity(params.goalTitle);
+
+    let questions: ClarifyQuestion[] = fallbackQuestions;
+    let fallbackQuestionsUsed = true;
+    let clarifyDiagnostic: string | undefined;
+
+    let fact: GoalFactAssumption | null = null;
+    let sources: GroundedSourceLink[] = [];
+    let outlineItems: string[] = [];
+    let lookupStatus: PreparedGoalPlanPayload['lookupStatus'] = 'skipped';
+    let lookupDiagnostic: string | undefined;
+    let provenance: PlanProvenance = 'unit_only';
+
+    if (pastedOutlineItems.length > 0) {
+      outlineItems = pastedOutlineItems;
+      provenance = 'user_outline';
+      lookupStatus = 'user_outline';
+      fact = {
+        item_name: typedQuantity?.item_name || params.goalTitle.trim(),
+        unit_name: typedQuantity?.unit_name || 'sections',
+        total_units: typedQuantity?.total_units || pastedOutlineItems.length,
+        typical_minutes_per_unit: typedQuantity?.typical_minutes_per_unit || 25,
+        source: 'Your pasted outline',
+        confidence: 'high',
+        status: 'user_outline',
+        outline_items: pastedOutlineItems,
+      };
+    } else if (typedQuantity) {
+      fact = typedQuantity;
+    }
+
+    if (aiInFlight || aiQuotaReached) {
+      return {
+        questions,
+        fallbackQuestionsUsed: true,
+        clarifyDiagnostic: aiQuotaReached ? 'quota_reached' : 'busy',
+        fact,
+        sources,
+        outlineItems,
+        lookupStatus,
+        lookupDiagnostic,
+        provenance,
+      };
+    }
+
+    setAiInFlight(true);
+    try {
+      // Run clarify FIRST, then lookup sequentially so server per-user inFlight lock never collides
+      params.onPhaseChange?.('clarify');
+      try {
+        const clarifyRes = await callClientGoalClarify({
+          goalTitle: params.goalTitle,
+          category: params.category,
+          targetDays: params.targetDays,
+          hasPastedOutline: pastedOutlineItems.length > 0,
+          pastedOutlineCount: pastedOutlineItems.length,
+          uid: user?.uid,
+        });
+        setAiQuota((prev) => ({
+          quotaUsed: clarifyRes.quotaUsed ?? prev.quotaUsed,
+          quotaRemaining: clarifyRes.quotaRemaining ?? prev.quotaRemaining,
+          dailyLimit: clarifyRes.dailyLimit ?? prev.dailyLimit,
+          lookupsUsed: clarifyRes.lookupsUsed ?? prev.lookupsUsed,
+          lookupsRemaining: clarifyRes.lookupsRemaining ?? prev.lookupsRemaining,
+          dailyLookupLimit: clarifyRes.dailyLookupLimit ?? prev.dailyLookupLimit,
+        }));
+        if (clarifyRes.questions && clarifyRes.questions.length > 0) {
+          questions = clarifyRes.questions;
+          fallbackQuestionsUsed = false;
+        } else {
+          clarifyDiagnostic = clarifyRes.diagnostic;
+        }
+      } catch (err) {
+        clarifyDiagnostic = err instanceof Error ? err.message : 'clarify_unavailable';
+      }
+
+      if (pastedOutlineItems.length === 0) {
+        const verifiedBank = getVerifiedQuestionBankSystems(params.goalTitle);
+        const namedBank = extractNamedQuestionBank(params.goalTitle);
+        const heuristic = shouldRunGoalFactLookupClient(params.goalTitle);
+        if (verifiedBank) {
+          outlineItems = verifiedBank.systems;
+          lookupStatus = 'verified';
+          provenance = 'search_verified';
+          const preserveUserCount = Boolean(typedQuantity && typedQuantity.total_units > 0);
+          fact = {
+            item_name: verifiedBank.bankLabel,
+            unit_name: preserveUserCount ? typedQuantity!.unit_name : 'questions',
+            total_units: preserveUserCount ? typedQuantity!.total_units : 4000,
+            typical_minutes_per_unit: typedQuantity?.typical_minutes_per_unit || 1.5,
+            source: preserveUserCount
+              ? `Typed count (${typedQuantity!.total_units}) + ${verifiedBank.source}`
+              : verifiedBank.source,
+            outline_items: verifiedBank.systems,
+            confidence: 'high',
+            status: 'verified',
+          };
+        } else if (namedBank || heuristic.shouldLookup) {
+          params.onPhaseChange?.('lookup');
+          try {
+            const lookupQuery = namedBank
+              ? `${namedBank} official organ systems categories list filter`
+              : params.goalTitle;
+            const lookupRes = await callClientGoalLookup({
+              goalTitle: lookupQuery,
+              uid: user?.uid,
+            });
+            setAiQuota((prev) => ({
+              quotaUsed: lookupRes.quotaUsed ?? prev.quotaUsed,
+              quotaRemaining: lookupRes.quotaRemaining ?? prev.quotaRemaining,
+              dailyLimit: lookupRes.dailyLimit ?? prev.dailyLimit,
+              lookupsUsed: lookupRes.lookupsUsed ?? prev.lookupsUsed,
+              lookupsRemaining: lookupRes.lookupsRemaining ?? prev.lookupsRemaining,
+              dailyLookupLimit: lookupRes.dailyLookupLimit ?? prev.dailyLookupLimit,
+            }));
+            lookupDiagnostic = lookupRes.diagnostic;
+
+            const returnedOutline = lookupRes.outline_items ?? lookupRes.fact?.outline_items ?? [];
+            if (returnedOutline.length > 0 && lookupRes.sources && lookupRes.sources.length > 0) {
+              sources = lookupRes.sources;
+              outlineItems = returnedOutline;
+            }
+
+            if (lookupRes.status === 'verified' && lookupRes.fact) {
+              sources = lookupRes.sources ?? lookupRes.fact.sources ?? sources;
+              outlineItems = returnedOutline;
+              lookupStatus = 'verified';
+              provenance = 'search_verified';
+              const preserveUserCount = Boolean(typedQuantity && typedQuantity.total_units > 0);
+              fact = {
+                item_name: preserveUserCount
+                  ? namedBank || lookupRes.fact.item_name
+                  : lookupRes.fact.item_name,
+                unit_name: preserveUserCount
+                  ? typedQuantity!.unit_name
+                  : lookupRes.fact.unit_name,
+                total_units: preserveUserCount
+                  ? typedQuantity!.total_units
+                  : lookupRes.fact.total_units,
+                typical_minutes_per_unit: lookupRes.fact.typical_minutes_per_unit || typedQuantity?.typical_minutes_per_unit || 2,
+                source: preserveUserCount
+                  ? `Typed count (${typedQuantity!.total_units}) + ${lookupRes.fact.source}`
+                  : lookupRes.fact.source,
+                sourceUrl: lookupRes.fact.sourceUrl,
+                sources,
+                outline_items: outlineItems,
+                confidence: lookupRes.fact.confidence,
+                status: 'verified',
+              };
+            } else if (lookupRes.status === 'unavailable') {
+              lookupStatus = 'unavailable';
+              provenance = 'unit_only';
+            } else if (lookupRes.status === 'lookup_cap_reached') {
+              lookupStatus = 'lookup_cap_reached';
+              provenance = 'unit_only';
+            } else {
+              lookupStatus = outlineItems.length > 0 ? 'verified' : 'estimated';
+              provenance = outlineItems.length > 0 ? 'search_verified' : 'unit_only';
+            }
+          } catch (err) {
+            lookupStatus = 'unavailable';
+            lookupDiagnostic = err instanceof Error ? err.message : 'lookup_failed';
+            provenance = 'unit_only';
+          }
+        }
+      }
+
+      return {
+        questions,
+        fallbackQuestionsUsed,
+        clarifyDiagnostic,
+        fact,
+        sources,
+        outlineItems,
+        lookupStatus,
+        lookupDiagnostic,
+        provenance,
+      };
+    } finally {
+      setAiInFlight(false);
+    }
+  };
+
+  const handleLookupQuestionBank = async (params: {
+    bankName: string;
+    goalTitle: string;
+  }): Promise<{
+    status: PreparedGoalPlanPayload['lookupStatus'];
+    diagnostic?: string;
+    fact: GoalFactAssumption | null;
+    sources: GroundedSourceLink[];
+    outlineItems: string[];
+  }> => {
+    const cleanBank = params.bankName.trim();
+    if (!cleanBank) {
+      return { status: 'skipped', fact: null, sources: [], outlineItems: [] };
+    }
+    const verifiedBank = getVerifiedQuestionBankSystems(cleanBank);
+    if (verifiedBank) {
+      return {
+        status: 'verified',
+        sources: [],
+        outlineItems: verifiedBank.systems,
+        fact: {
+          item_name: verifiedBank.bankLabel,
+          unit_name: 'questions',
+          total_units: 4000,
+          typical_minutes_per_unit: 1.5,
+          source: verifiedBank.source,
+          outline_items: verifiedBank.systems,
+          confidence: 'high',
+          status: 'verified',
+        },
+      };
+    }
+    if (aiInFlight) {
+      return { status: 'unavailable', diagnostic: 'busy', fact: null, sources: [], outlineItems: [] };
+    }
+    if (aiQuotaReached) {
+      return { status: 'lookup_cap_reached', diagnostic: 'quota_reached', fact: null, sources: [], outlineItems: [] };
+    }
+    setAiInFlight(true);
+    try {
+      const lookupRes = await callClientGoalLookup({
+        goalTitle: `${cleanBank} official organ systems categories list filter`,
+        uid: user?.uid,
+      });
+      setAiQuota((prev) => ({
+        quotaUsed: lookupRes.quotaUsed ?? prev.quotaUsed,
+        quotaRemaining: lookupRes.quotaRemaining ?? prev.quotaRemaining,
+        dailyLimit: lookupRes.dailyLimit ?? prev.dailyLimit,
+        lookupsUsed: lookupRes.lookupsUsed ?? prev.lookupsUsed,
+        lookupsRemaining: lookupRes.lookupsRemaining ?? prev.lookupsRemaining,
+        dailyLookupLimit: lookupRes.dailyLookupLimit ?? prev.dailyLookupLimit,
+      }));
+      if (lookupRes.status === 'verified' && lookupRes.fact) {
+        const sources = lookupRes.sources ?? lookupRes.fact.sources ?? [];
+        const outlineItems = lookupRes.outline_items ?? lookupRes.fact.outline_items ?? [];
+        return {
+          status: 'verified',
+          diagnostic: lookupRes.diagnostic,
+          sources,
+          outlineItems,
+          fact: {
+            item_name: lookupRes.fact.item_name || cleanBank,
+            unit_name: lookupRes.fact.unit_name || 'questions',
+            total_units: lookupRes.fact.total_units,
+            typical_minutes_per_unit: lookupRes.fact.typical_minutes_per_unit || 2,
+            source: lookupRes.fact.source,
+            sourceUrl: lookupRes.fact.sourceUrl,
+            sources,
+            outline_items: outlineItems,
+            confidence: lookupRes.fact.confidence,
+            status: 'verified',
+          },
+        };
+      }
+      return {
+        status:
+          lookupRes.status === 'lookup_cap_reached'
+            ? 'lookup_cap_reached'
+            : lookupRes.status === 'unavailable'
+              ? 'unavailable'
+              : 'estimated',
+        diagnostic: lookupRes.diagnostic,
+        fact: null,
+        sources: lookupRes.sources ?? [],
+        outlineItems: lookupRes.outline_items ?? [],
+      };
+    } catch (err) {
+      return {
+        status: 'unavailable',
+        diagnostic: err instanceof Error ? err.message : 'lookup_failed',
+        fact: null,
+        sources: [],
+        outlineItems: [],
+      };
+    } finally {
+      setAiInFlight(false);
+    }
+  };
+
+  const handleRequestBreakdown = async (params: {
+    goalTitle: string;
+    category: Goal['category'];
+    targetDays: number;
+    deadline: string;
+    dailyMinutes: number;
+    isRegenerate: boolean;
+    existingFact?: GoalFactAssumption | null;
+    clarificationAnswers?: Record<string, string>;
+    outlineItems?: string[];
+    planProvenance?: PlanProvenance;
+    alreadyCompleted?: number;
+    studyDaysPerWeek?: number;
+    onPhaseChange?: (phase: 'lookup' | 'plan') => void;
+  }): Promise<BreakdownResultPayload> => {
+    if (aiInFlight) {
+      throw new Error('[SYSTEM] Wait for the active AI request to finish.');
+    }
+    if (aiQuotaReached) {
+      notify({
+        type: 'warning',
+        stamp: 'AI QUOTA',
+        title: 'Daily AI Quota Reached',
+        body: '[SYSTEM] Daily AI quota reached.',
+      });
+      throw new Error('[SYSTEM] Daily AI quota reached.');
+    }
+    setAiInFlight(true);
+    try {
+      let resolvedFact: GoalFactAssumption | null = params.existingFact ?? null;
+      let needsEstimateAssumptions = false;
+      const providedOutlineItems = params.outlineItems ?? resolvedFact?.outline_items ?? [];
+      let resolvedProvenance: PlanProvenance =
+        params.planProvenance ??
+        (resolvedFact?.status === 'user_outline'
+          ? 'user_outline'
+          : resolvedFact?.status === 'verified'
+            ? 'search_verified'
+            : 'unit_only');
+
+      // CALL 1: LOOKUP (only when needed: no existing fact, no pasted outline, specific real-world item without user quantity)
+      if (!resolvedFact && resolvedProvenance !== 'user_outline' && providedOutlineItems.length === 0) {
+        const heuristic = shouldRunGoalFactLookupClient(params.goalTitle);
+        if (heuristic.shouldLookup) {
+          params.onPhaseChange?.('lookup');
+          try {
+            const lookupRes = await callClientGoalLookup({
+              goalTitle: params.goalTitle,
+              uid: user?.uid,
+            });
+            setAiQuota((prev) => ({
+              quotaUsed: lookupRes.quotaUsed ?? prev.quotaUsed,
+              quotaRemaining: lookupRes.quotaRemaining ?? prev.quotaRemaining,
+              dailyLimit: lookupRes.dailyLimit ?? prev.dailyLimit,
+              lookupsUsed: lookupRes.lookupsUsed ?? prev.lookupsUsed,
+              lookupsRemaining: lookupRes.lookupsRemaining ?? prev.lookupsRemaining,
+              dailyLookupLimit: lookupRes.dailyLookupLimit ?? prev.dailyLookupLimit,
+            }));
+
+            if (lookupRes.status === 'verified' && lookupRes.fact) {
+              const verifiedSources = lookupRes.sources ?? lookupRes.fact.sources ?? [];
+              const verifiedOutline = lookupRes.outline_items ?? lookupRes.fact.outline_items ?? [];
+              resolvedFact = {
+                item_name: lookupRes.fact.item_name,
+                unit_name: lookupRes.fact.unit_name,
+                total_units: lookupRes.fact.total_units,
+                typical_minutes_per_unit: lookupRes.fact.typical_minutes_per_unit,
+                source: lookupRes.fact.source,
+                sourceUrl: lookupRes.fact.sourceUrl,
+                sources: verifiedSources,
+                outline_items: verifiedOutline,
+                confidence: lookupRes.fact.confidence,
+                status: 'verified',
+              };
+              resolvedProvenance = 'search_verified';
+            } else {
+              // Lookup failed, low confidence, not found, cap reached, or search unavailable -> unit-based estimate path
+              needsEstimateAssumptions = true;
+            }
+          } catch {
+            // Silently fall back to estimate path with no error shown
+            needsEstimateAssumptions = true;
+          }
+        } else {
+          const typedQuantity = extractUserTypedQuantity(params.goalTitle);
+          if (typedQuantity) {
+            resolvedFact = typedQuantity;
+          }
+        }
+      }
+
+      const finalOutlineItems =
+        providedOutlineItems.length > 0
+          ? providedOutlineItems
+          : resolvedFact?.outline_items ?? [];
+
+      // CALL 2: PLAN (no search; receives verified/user facts & clarifying answers as strict grounding)
+      params.onPhaseChange?.('plan');
+      const context = buildCompactAIContext({
+        profile,
+        goals,
+        tasks,
+        overrideGoal: {
+          title: params.goalTitle,
+          category: params.category,
+          targetDays: params.targetDays,
+          deadline: params.deadline,
+        },
+        dailyMinutes: params.dailyMinutes,
+      });
+
+      const res = await callClientGoalBreakdown({
+        goalTitle: params.goalTitle,
+        category: params.category,
+        targetDays: params.targetDays,
+        deadline: params.deadline,
+        dailyMinutes: params.dailyMinutes,
+        isRegenerate: params.isRegenerate,
+        context,
+        goalFact: resolvedFact,
+        needsEstimateAssumptions,
+        clarificationAnswers: params.clarificationAnswers,
+        outlineItems: finalOutlineItems.length > 0 ? finalOutlineItems : undefined,
+        planProvenance: resolvedProvenance,
+        alreadyCompleted: params.alreadyCompleted,
+        studyDaysPerWeek: params.studyDaysPerWeek,
+        uid: user?.uid,
+      });
+
+      syncAfterAIResponse(res);
+
+      let finalFact: GoalFactAssumption | null = resolvedFact;
+      if (!finalFact && needsEstimateAssumptions) {
+        if (res.assumptions) {
+          finalFact = {
+            item_name: res.assumptions.item_name,
+            unit_name: res.assumptions.unit_name,
+            total_units: res.assumptions.total_units,
+            typical_minutes_per_unit: res.assumptions.typical_minutes_per_unit,
+            source: 'Best guess estimate',
+            confidence: 'low',
+            status: 'estimated',
+          };
+        } else {
+          finalFact = {
+            item_name: params.goalTitle.trim(),
+            unit_name: 'sessions',
+            total_units: params.targetDays,
+            typical_minutes_per_unit: params.dailyMinutes,
+            source: 'Best guess estimate',
+            confidence: 'low',
+            status: 'estimated',
+          };
+        }
+      }
+
+      notify({
+        type: 'ai_message',
+        stamp: 'GOAL BREAKDOWN',
+        title: 'Goal Breakdown Ready',
+        body:
+          res.systemNotice ||
+          `[SYSTEM] Compiled ${res.quests.length} daily quests and 1 S-Rank boss milestone for "${params.goalTitle}".`,
+      });
+      return {
+        ...res,
+        planProvenance: res.planProvenance ?? resolvedProvenance,
+        resolvedFact: finalFact,
+      };
+    } catch (err) {
+      throw handleAIErrorState(err);
+    } finally {
+      setAiInFlight(false);
+    }
+  };
+
+  const handleRequestEvaluation = async (): Promise<EvaluationResultPayload> => {
+    if (aiInFlight) {
+      throw new Error('[SYSTEM] Wait for the active AI request to finish.');
+    }
+    if (aiQuotaReached) {
+      notify({
+        type: 'warning',
+        stamp: 'AI QUOTA',
+        title: 'Daily AI Quota Reached',
+        body: '[SYSTEM] Daily AI quota reached.',
+      });
+      throw new Error('[SYSTEM] Daily AI quota reached.');
+    }
+    setAiInFlight(true);
+    try {
+      const context = buildCompactAIContext({ profile, goals, tasks });
+      const res = await callClientSystemAI<EvaluationResultPayload>({
+        task: 'evaluation',
+        context,
+        uid: user?.uid,
+      });
+      syncAfterAIResponse(res);
+      notify({
+        type: 'ai_message',
+        stamp: 'END-OF-DAY VERDICT',
+        title: 'End-of-Day System Verdict',
+        body: res.data.verdict,
+      });
+
+      const change = res.data.difficulty_change;
+      const alreadyAppliedToday = hasAppliedEodDifficultyToday();
+      let appliedShiftedCount = 0;
+
+      if (change !== 0 && !alreadyAppliedToday) {
+        const updates: Array<{ taskId: string; difficulty: TaskDifficulty }> = [];
+        for (const t of tasks) {
+          if (!t.completed && !t.isRecoveryQuest && t.scheduledDate >= todayKey) {
+            const shifted = shiftDifficultyRank(t.difficulty, change);
+            if (shifted !== t.difficulty) {
+              updates.push({ taskId: t.id, difficulty: shifted });
+            }
+          }
+        }
+
+        if (updates.length > 0) {
+          const updateMap = new Map(updates.map((u) => [u.taskId, u.difficulty]));
+          if (isCloudMode && user) {
+            await updateCloudTaskDifficulties(user.uid, updates);
+          } else {
+            commitLocalSnapshot((prev) => ({
+              ...prev,
+              tasks: prev.tasks.map((t) => {
+                const nextDiff = updateMap.get(t.id);
+                return nextDiff ? { ...t, difficulty: nextDiff } : t;
+              }),
+            }));
+          }
+          appliedShiftedCount = updates.length;
+        }
+        markEodDifficultyAppliedToday();
+
+        if (appliedShiftedCount > 0) {
+          showToast(
+            change > 0 ? 'Difficulty Scaled Up (+1)' : 'Difficulty Adjusted (-1)',
+            `Adjusted ${appliedShiftedCount} upcoming quest(s) by ${change > 0 ? '+1' : '-1'} rank tier.`,
+            change > 0 ? 'info' : 'penalty'
+          );
+        }
+      }
+
+      return {
+        ...res.data,
+        appliedShiftedCount,
+        alreadyAppliedToday,
+      };
+    } catch (err) {
+      throw handleAIErrorState(err);
+    } finally {
+      setAiInFlight(false);
+    }
+  };
+
+  const handleRequestBriefing = async () => {
+    if (aiInFlight) return;
+    if (aiQuotaReached) {
+      setBriefingError('[SYSTEM] Daily AI quota reached.');
+      return;
+    }
+    setBriefingError(null);
+    setAiInFlight(true);
+    try {
+      const context = buildCompactAIContext({ profile, goals, tasks });
+      const res = await callClientSystemAI<BriefingResultPayload>({
+        task: 'briefing',
+        context,
+        uid: user?.uid,
+      });
+      syncAfterAIResponse(res);
+      setSystemBriefing(res.data);
+    } catch (err) {
+      const normalized = handleAIErrorState(err);
+      setBriefingError(normalized.message);
+    } finally {
+      setAiInFlight(false);
+    }
+  };
+
+  const handleRequestPenaltyDirective = async (): Promise<BriefingResultPayload> => {
+    if (aiInFlight) {
+      throw new Error('[SYSTEM] Wait for the active AI request to finish.');
+    }
+    if (aiQuotaReached) {
+      throw new Error('[SYSTEM] Daily AI quota reached.');
+    }
+    setAiInFlight(true);
+    try {
+      const context = buildCompactAIContext({ profile, goals, tasks });
+      const res = await callClientSystemAI<BriefingResultPayload>({
+        task: 'penalty',
+        context,
+        uid: user?.uid,
+      });
+      syncAfterAIResponse(res);
+      return res.data;
+    } catch (err) {
+      throw handleAIErrorState(err);
+    } finally {
+      setAiInFlight(false);
+    }
+  };
+
+  const handleUpdatePartnerTaskBank = async (nextTasks: string[]) => {
+    const clean = sanitizePartnerTaskBank(nextTasks);
+    if (isCloudMode && user) {
+      await updateCloudPartnerTaskBank(user.uid, clean);
+    } else {
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        profile: {
+          ...prev.profile,
+          partnerTaskBank: clean,
+        },
+      }));
+    }
+  };
+
+  const handleGenerateDimensionSystemTask = async (): Promise<PenaltyTaskResultPayload> => {
+    if (aiInFlight) {
+      throw new Error('[SYSTEM] Wait for the active AI request to finish.');
+    }
+    if (aiQuotaReached) {
+      throw new Error('[SYSTEM] Daily AI quota reached.');
+    }
+    if (profile.penalty?.dimensionSystemTask) {
+      return profile.penalty.dimensionSystemTask;
+    }
+    setAiInFlight(true);
+    try {
+      const context = buildCompactAIContext({ profile, goals, tasks });
+      const res = await callClientSystemAI<PenaltyTaskResultPayload>({
+        task: 'penalty_task',
+        context,
+        uid: user?.uid,
+      });
+      syncAfterAIResponse(res);
+
+      if (profile.penalty?.mode === 'dimension') {
+        const nextProfile: CloudHunterProfile = {
+          ...profile,
+          penalty: {
+            ...profile.penalty,
+            dimensionSystemTask: res.data,
+          },
+        };
+        if (isCloudMode && user) {
+          await updateCloudProgression(user.uid, nextProfile);
+        } else {
+          commitLocalSnapshot((prev) => ({ ...prev, profile: nextProfile }));
+        }
+      }
+      return res.data;
+    } catch (err) {
+      throw handleAIErrorState(err);
+    } finally {
+      setAiInFlight(false);
+    }
+  };
+
+  return (
+    <div className="min-h-[100dvh] system-backdrop text-slate-100 pb-safe-page">
+      {/* Desktop Top Bar Contract: 3 zones separated by gap-8 */}
+      <header className="sticky top-0 z-30 border-b border-[#2a3655] bg-[#0b0e17]/92 backdrop-blur-md pt-safe">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-12 md:h-16 flex items-center justify-between gap-4 sm:gap-8">
+          <a
+            href="#top"
+            onClick={(e) => {
+              e.preventDefault();
+              setActiveTab('quests');
+            }}
+            className="font-display text-lg font-bold tracking-tight bg-gradient-to-r from-sky-300 via-indigo-200 to-purple-300 bg-clip-text text-transparent whitespace-nowrap shrink-0"
+          >
+            Arise System
+          </a>
+
+          <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
+            {(
+              [
+                { id: 'hunter', label: 'Hunter' },
+                { id: 'quests', label: 'Quests' },
+                { id: 'goals', label: 'Goals' },
+                { id: 'rewards', label: 'Rewards' },
+                { id: 'profile', label: 'Profile' },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 cursor-pointer ${
+                  activeTab === item.id
+                    ? 'text-[#38bdf8] border-[#38bdf8]'
+                    : 'text-slate-400 border-transparent hover:text-slate-100'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="shrink-0">
+            <button
+              type="button"
+              onClick={() => setPlannerOpen(true)}
+              className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[40px] px-3.5 md:px-4 py-1.5 rounded-lg system-btn-primary font-semibold text-xs md:text-sm transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>New Goal</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
+        {/* TAB 0: DEDICATED HUNTER CARD SECTION (First in nav order; Quests remains default landing page) */}
+        {activeTab === 'hunter' && (
+          <div className="space-y-6">
+            <FullHunterCard
+              profile={profile}
+              tasks={tasks}
+              goals={goals}
+              todayCompletedCount={todayCompletedCount}
+              todayTotalCount={todayAllTasks.length}
+              isCloudMode={isCloudMode}
+              authReady={authReady}
+              aiInFlight={aiInFlight}
+              aiQuotaReached={aiQuotaReached}
+              pulsedStat={pulsedStat}
+              onOpenProfile={() => setActiveTab('profile')}
+              onRequestBriefing={handleRequestBriefing}
+              onOpenEodCheckIn={handleQuickPushTest}
+              onRunMonthlyEvaluation={() => void handleRunMonthlyEvaluationManual()}
+              onSignIn={handleSignIn}
+              onOpenShare={() => setShareOpen(true)}
+              onEquipTitle={(newTitle) =>
+                void handleUpdateSettings({
+                  displayName: profile.displayName,
+                  equippedTitle: newTitle,
+                  avatarId: normalizeAvatarId(profile.avatarId),
+                  notificationPrefs: profile.notificationPrefs,
+                })
+              }
+              onOpenPenaltyModal={() => setPenaltyModalOpen(true)}
+            />
+
+            {(systemBriefing || briefingError) && (
+              <div
+                className={`rounded-2xl border px-4 py-3.5 flex items-start justify-between gap-3 text-xs font-mono ${
+                  briefingError
+                    ? 'border-rose-500/45 bg-rose-950/35 text-rose-200'
+                    : 'border-sky-400/40 bg-sky-950/30 text-sky-100'
+                }`}
+              >
+                <div className="space-y-1 leading-relaxed">
+                  <p>{briefingError || systemBriefing?.message}</p>
+                  {systemBriefing?.focusQuestTitle && !briefingError && (
+                    <p className="text-purple-300">
+                      Target Quest:{' '}
+                      <span className="text-slate-100">{systemBriefing.focusQuestTitle}</span>
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  aria-label="Dismiss System directive"
+                  onClick={() => {
+                    setSystemBriefing(null);
+                    setBriefingError(null);
+                  }}
+                  className="min-w-[44px] min-h-[44px] -m-2 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-100 shrink-0 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Warning State (1 or 2 missed quests accumulated — compact footer already renders inside Status Window) */}
+        {activeTab !== 'hunter' && profile.penalty?.mode === 'warning' && (
+          <section className="rounded-2xl border border-amber-500/35 bg-amber-950/25 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2.5 text-amber-200">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>
+                Missed Quest Counter:{' '}
+                <strong className="font-mono text-amber-300">
+                  {profile.penalty.missedTasksCount} / 3
+                </strong>{' '}
+                ({profile.penalty.pendingPenaltyXp ?? 0} XP at stake). Missing 3 pending quests triggers XP Deduction or the Penalty Dimension.
+              </span>
+            </div>
+            <span className="font-mono text-amber-300/90 tabular-nums shrink-0">
+              {3 - profile.penalty.missedTasksCount} remaining
+            </span>
+          </section>
+        )}
+
+        {/* Choice State (3 missed quests reached -> open 2-option judgment) */}
+        {profile.penalty?.mode === 'choice' && (
+          <section className="rounded-2xl border border-rose-500/50 bg-rose-950/40 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h2 className="text-sm font-semibold text-rose-200">
+                  3 Missed Quests Reached · Judgment Required
+                </h2>
+                <p className="text-xs sm:text-sm text-rose-200/80">
+                  Choose between deducting{' '}
+                  <span className="font-mono font-semibold text-rose-100">
+                    -{Math.min(profile.totalXp, profile.penalty.pendingPenaltyXp ?? 0)} XP
+                  </span>{' '}
+                  or entering the Penalty Dimension.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPenaltyModalOpen(true)}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-slate-950 font-semibold text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Open Penalty Choice
+            </button>
+          </section>
+        )}
+
+        {/* Penalty Dimension Active Card */}
+        {profile.penalty?.mode === 'dimension' && (
+          <section className="rounded-2xl border border-rose-500/50 bg-rose-950/35 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2 className="text-sm sm:text-base font-semibold text-rose-200">
+                    Penalty Dimension Active · 30-Minute Trial
+                  </h2>
+                  <span className="inline-flex items-center gap-1 font-mono text-xs font-bold text-amber-200 tabular-nums">
+                    <Clock className="w-3.5 h-3.5 text-amber-400" />
+                    {formatCountdown(dimensionSecondsLeft)}
+                  </span>
+                </div>
+                <p className="text-xs text-rose-200/80">
+                  Normal quest XP is halved. Clear a System Task, Fixed Task, or Partner Task before the timer hits 00:00 or -
+                  {Math.min(profile.totalXp, profile.penalty.pendingPenaltyXp ?? 0)} XP will be deducted.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleAbandonDimension()}
+                className="min-h-[44px] px-3.5 py-2 rounded-xl border border-rose-500/50 bg-rose-950/60 text-rose-200 text-xs font-semibold hover:bg-rose-600 hover:text-white transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Abandon (-{Math.min(profile.totalXp, profile.penalty.pendingPenaltyXp ?? 0)} XP)
+              </button>
+              <button
+                type="button"
+                onClick={() => setPenaltyModalOpen(true)}
+                className="min-h-[44px] px-4 py-2 rounded-xl system-btn-primary text-xs font-semibold whitespace-nowrap cursor-pointer"
+              >
+                Open Penalty Dimension
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* Legacy Recovery Penalty Banner */}
+        {profile.penalty?.active &&
+          profile.penalty.mode !== 'choice' &&
+          profile.penalty.mode !== 'dimension' && (
+            <section className="rounded-2xl border border-rose-500/45 bg-rose-950/35 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <h2 className="text-sm font-semibold text-rose-200">
+                    Penalty Quest Active · XP Gains Halved (50%)
+                  </h2>
+                  <p className="text-xs sm:text-sm text-rose-200/80">
+                    {profile.penalty.reason} (-{profile.penalty.xpDeducted} XP lost). Complete{' '}
+                    <span className="font-mono font-semibold text-rose-100">
+                      {profile.penalty.recoveryTarget - profile.penalty.recoveryCompleted}
+                    </span>{' '}
+                    task(s) to clear the penalty and recover 50% of lost XP.
+                  </p>
+                </div>
+              </div>
+              <span className="font-mono text-xs font-semibold text-rose-300 tabular-nums shrink-0">
+                Recovery {profile.penalty.recoveryCompleted}/{profile.penalty.recoveryTarget}
+              </span>
+            </section>
+          )}
+
+        {/* TAB 1: DAILY QUESTS (Default Landing Page) */}
+        {activeTab === 'quests' && (
+          <section className="space-y-6">
+            <CompressedHunterCard
+              profile={profile}
+              todayCompletedCount={todayCompletedCount}
+              todayTotalCount={todayAllTasks.length}
+              onOpenHunterSection={() => setActiveTab('hunter')}
+            />
+            {(systemBriefing || briefingError) && (
+              <div
+                className={`rounded-2xl border px-4 py-3.5 flex items-start justify-between gap-3 text-xs font-mono ${
+                  briefingError
+                    ? 'border-rose-500/45 bg-rose-950/35 text-rose-200'
+                    : 'border-sky-400/40 bg-sky-950/30 text-sky-100'
+                }`}
+              >
+                <div className="space-y-1 leading-relaxed">
+                  <p>{briefingError || systemBriefing?.message}</p>
+                  {systemBriefing?.focusQuestTitle && !briefingError && (
+                    <p className="text-purple-300">
+                      Target Quest: <span className="text-slate-100">{systemBriefing.focusQuestTitle}</span>
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  aria-label="Dismiss System directive"
+                  onClick={() => {
+                    setSystemBriefing(null);
+                    setBriefingError(null);
+                  }}
+                  className="min-w-[44px] min-h-[44px] -m-2 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-100 shrink-0 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            {evaluations
+              .filter(
+                (ev) => ev.generatedDate === todayKey && !dismissedEvalIds.includes(ev.id)
+              )
+              .map((ev) =>
+                ev.type === 'monthly' ? (
+                  <MonthlyStatusWindowCard
+                    key={ev.id}
+                    record={ev}
+                    onAcceptBossQuest={handleAcceptEvaluationBossQuest}
+                    onDismiss={() => setDismissedEvalIds((prev) => [...prev, ev.id])}
+                  />
+                ) : (
+                  <WeeklyEvaluationCard
+                    key={ev.id}
+                    record={ev}
+                    onAcceptBossQuest={handleAcceptEvaluationBossQuest}
+                    onDismiss={() => setDismissedEvalIds((prev) => [...prev, ev.id])}
+                  />
+                )
+              )}
+
+            {/* Horizontal 7-Day Window Scroller with Compact Week Pager */}
+            <div className="space-y-2">
+              {(maxQuestWeekOffset > 0 || activeQuestWeekOffset > 0 || selectedDate !== todayKey) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+                  <div className="flex items-center gap-2 font-mono tabular-nums">
+                    <span className="text-slate-300">
+                      Week {activeQuestWeekOffset + 1} of {maxQuestWeekOffset + 1}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {dateTabs[0]?.monthShort} {dateTabs[0]?.dayNum} – {dateTabs[6]?.monthShort}{' '}
+                      {dateTabs[6]?.dayNum}
+                    </span>
+                    {(activeQuestWeekOffset > 0 || selectedDate !== todayKey) && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuestWeekOffset(0);
+                            setSelectedDate(todayKey);
+                          }}
+                          className="min-h-[44px] px-1.5 -my-2 inline-flex items-center text-sky-300 hover:text-sky-200 underline underline-offset-2 cursor-pointer"
+                        >
+                          Jump to Today
+                        </button>
+                      </>
+                    )}
+                  </div>
+
+                  {maxQuestWeekOffset > 0 && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        aria-label="Previous 7 days"
+                        disabled={activeQuestWeekOffset <= 0}
+                        onClick={() => {
+                          const nextWeek = Math.max(0, activeQuestWeekOffset - 1);
+                          setQuestWeekOffset(nextWeek);
+                          const d = new Date();
+                          d.setDate(d.getDate() + nextWeek * 7);
+                          setSelectedDate(getLocalDateKey(d));
+                        }}
+                        className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900/60 text-slate-300 hover:border-purple-400/40 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Next 7 days"
+                        disabled={activeQuestWeekOffset >= maxQuestWeekOffset}
+                        onClick={() => {
+                          const nextWeek = Math.min(maxQuestWeekOffset, activeQuestWeekOffset + 1);
+                          setQuestWeekOffset(nextWeek);
+                          const d = new Date();
+                          d.setDate(d.getDate() + nextWeek * 7);
+                          setSelectedDate(getLocalDateKey(d));
+                        }}
+                        className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900/60 text-slate-300 hover:border-purple-400/40 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex items-center gap-2 overflow-x-auto pb-1 ios-scroll-strip">
+                {dateTabs.map((dt) => {
+                  const active = selectedDate === dt.key;
+                  const count = tasks.filter(
+                    (t) => t.scheduledDate === dt.key && !t.completed
+                  ).length;
+                  return (
+                    <button
+                      key={dt.key}
+                      type="button"
+                      onClick={() => setSelectedDate(dt.key)}
+                      className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-medium transition-all active:scale-[0.97] whitespace-nowrap shrink-0 snap-start cursor-pointer flex items-center gap-2 ${
+                        active
+                          ? 'system-btn-primary font-semibold'
+                          : 'border border-slate-800 bg-slate-900/60 text-slate-300 hover:border-purple-400/40'
+                      }`}
+                    >
+                      <span>
+                        {dt.dayShort}{' '}
+                        {dt.isToday
+                          ? ''
+                          : activeQuestWeekOffset > 0
+                            ? `${dt.monthShort} ${dt.dayNum}`
+                            : dt.dayNum}
+                      </span>
+                      {count > 0 && (
+                        <span
+                          className={`font-mono tabular-nums ${
+                            active ? 'text-slate-950' : 'text-purple-300'
+                          }`}
+                        >
+                          {count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Collapsible Add Quest Bar (Collapsed by default to prioritize pending & completed quests) */}
+            <div className="system-panel rounded-2xl overflow-hidden">
+              <button
+                type="button"
+                aria-expanded={addQuestOpen}
+                onClick={() => setAddQuestOpen((prev) => !prev)}
+                className="w-full min-h-[46px] px-4 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-900/45 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Plus className="w-4 h-4 text-sky-400 shrink-0" />
+                  <span className="text-sm font-semibold text-slate-100 whitespace-nowrap">
+                    Add Quest
+                  </span>
+                  <span className="hidden sm:inline text-xs text-slate-400 truncate">
+                    · Quick-add a Main Quest or Side Quest
+                  </span>
+                </div>
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-300 whitespace-nowrap shrink-0">
+                  <span>{addQuestOpen ? 'Hide' : 'Expand'}</span>
+                  {addQuestOpen ? (
+                    <ChevronUp className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 shrink-0" />
+                  )}
+                </span>
+              </button>
+
+              {addQuestOpen && (
+                <form
+                  onSubmit={handleQuickAddTask}
+                  className="p-4 pt-3.5 border-t border-slate-800/80 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950/80 p-1">
+                      <button
+                        type="button"
+                        onClick={() => setQuickQuestType('main')}
+                        className={`min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                          quickQuestType === 'main'
+                            ? 'system-btn-primary'
+                            : 'text-slate-400 hover:text-slate-100'
+                        }`}
+                      >
+                        Main Quest
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setQuickQuestType('side')}
+                        className={`min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                          quickQuestType === 'side'
+                            ? 'bg-purple-500 text-slate-950 shadow-[0_0_16px_-4px_rgba(168,85,247,0.7)]'
+                            : 'text-slate-400 hover:text-slate-100'
+                        }`}
+                      >
+                        Side Quest
+                      </button>
+                    </div>
+                    <span className="text-xs text-slate-400">
+                      {quickQuestType === 'main'
+                        ? 'Advances a linked Goal progress bar'
+                        : 'Standalone daily to-do not tied to a single goal'}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col md:flex-row gap-3">
+                    <input
+                      type="text"
+                      maxLength={160}
+                      value={quickTaskTitle}
+                      onChange={(e) => setQuickTaskTitle(e.target.value)}
+                      placeholder={
+                        quickQuestType === 'main'
+                          ? 'Add a Main Quest step linked to a goal...'
+                          : 'Add a quick Side Quest to your to-do list...'
+                      }
+                      className="flex-1 min-h-[44px] rounded-xl border border-purple-500/25 bg-slate-950/70 px-4 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                    />
+
+                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
+                      {quickQuestType === 'main' && goals.length > 0 && (
+                        <select
+                          aria-label="Parent goal"
+                          value={quickTaskGoalId}
+                          onChange={(e) => setQuickTaskGoalId(e.target.value)}
+                          className="min-h-[44px] max-w-[180px] rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-sky-400"
+                        >
+                          {goals.map((g) => (
+                            <option key={g.id} value={g.id}>
+                              {g.title}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+
+                      <select
+                        aria-label="Quest difficulty"
+                        value={quickTaskDifficulty}
+                        onChange={(e) => setQuickTaskDifficulty(e.target.value as TaskDifficulty)}
+                        className="min-h-[44px] rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs font-mono text-sky-300 focus:outline-none focus:border-sky-400"
+                      >
+                        {(['E', 'D', 'C', 'B', 'A', 'S'] as TaskDifficulty[]).map((d) => (
+                          <option key={d} value={d}>
+                            {d}-Rank (+{DIFFICULTY_TABLE[d].baseXp} / -{DIFFICULTY_TABLE[d].penaltyXpLoss} XP)
+                          </option>
+                        ))}
+                      </select>
+
+                      <select
+                        aria-label="Quest attribute"
+                        value={quickTaskStat}
+                        onChange={(e) =>
+                          setQuickTaskStat(e.target.value as 'AUTO' | AttributeKey)
+                        }
+                        className="min-h-[44px] rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs font-mono text-purple-300 focus:outline-none focus:border-sky-400"
+                      >
+                        <option value="AUTO">Stat: Auto</option>
+                        {ATTRIBUTE_KEYS.map((key) => (
+                          <option key={key} value={key}>
+                            {key} ({ATTRIBUTE_DEFINITIONS[key].label})
+                          </option>
+                        ))}
+                      </select>
+
+                      <button
+                        type="submit"
+                        className="min-h-[44px] px-4 py-2 rounded-xl system-btn-primary font-semibold text-sm transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        {quickQuestType === 'main' ? 'Add Main Quest' : 'Add Side Quest'}
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              )}
+            </div>
+
+            {/* Missed Quest Risk Summary */}
+            {pendingSelectedTasks.length > 0 && (
+              <div className="rounded-xl border border-rose-500/25 bg-rose-950/20 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 text-rose-200">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span>
+                    Missing 3 pending quests triggers XP deduction (up to{' '}
+                    <strong className="font-mono text-rose-300">
+                      -{selectedDatePotentialPenalty} XP
+                    </strong>{' '}
+                    at risk here) or the Penalty Dimension unless shielded.
+                  </span>
+                </div>
+                <span className="font-mono text-slate-400 tabular-nums shrink-0">
+                  {profile.streakShields} Shield{profile.streakShields === 1 ? '' : 's'} active
+                </span>
+              </div>
+            )}
+
+            {/* Categorized Main Quests & Side Quests */}
+            {pendingSelectedTasks.length === 0 ? (
+              <div className="system-panel rounded-2xl p-8 text-center space-y-3">
+                <p className="text-sm text-slate-300">
+                  No active Main Quests or Side Quests scheduled for this date.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setPlannerOpen(true)}
+                  className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-xl system-btn-primary font-semibold text-sm transition-all cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Break Down a Goal</span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-6">
+                {/* 1. Main Quests (Goal-linked daily steps) */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Target className="w-4 h-4 text-sky-400" />
+                      <h2 className="text-base font-semibold text-slate-100">
+                        Main Quests ({pendingMainQuests.length})
+                      </h2>
+                      <span className="hidden sm:inline text-xs text-slate-400">
+                        · Daily steps advancing your Goals
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPlannerOpen(true)}
+                      className="text-xs font-medium text-purple-300 hover:text-sky-300 transition-colors cursor-pointer"
+                    >
+                      Break down a new goal
+                    </button>
+                  </div>
+
+                  {pendingMainQuests.length === 0 ? (
+                    <div className="system-panel rounded-2xl p-5 text-sm text-slate-400">
+                      No pending Main Quests for this date. Break down a Goal or add a Main Quest step above.
+                    </div>
+                  ) : (
+                    <div className="system-panel rounded-2xl divide-y divide-slate-800/80">
+                      {pendingMainQuests.map((task) => {
+                        const parentGoal = goals.find((g) => g.id === task.goalId);
+                        const preview = calculateTaskReward(
+                          task.difficulty,
+                          profile.currentStreak,
+                          Boolean(profile.penalty?.active)
+                        );
+                        const missLoss = DIFFICULTY_TABLE[task.difficulty].penaltyXpLoss;
+                        const taskStat = getTaskPrimaryStat(task, goals);
+                        const statDef = ATTRIBUTE_DEFINITIONS[taskStat];
+                        const statXpPreview = getStatXpForDifficulty(task.difficulty);
+
+                        return (
+                          <div
+                            key={task.id}
+                            className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 hover:bg-slate-900/40 transition-colors"
+                          >
+                            <div className="flex items-start sm:items-center gap-3 min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => handleCompleteTask(task)}
+                                aria-label={`Complete ${task.title}`}
+                                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-sky-400 hover:bg-purple-500/15 hover:text-purple-300 transition-colors active:scale-95 shrink-0 cursor-pointer"
+                              >
+                                <Circle className="w-6 h-6" />
+                              </button>
+                              <div className="min-w-0 pt-0.5 sm:pt-0">
+                                <p className="text-sm sm:text-base font-medium text-slate-100 line-clamp-2 sm:truncate break-words">
+                                  {task.title}
+                                </p>
+                                <p className="text-xs text-slate-400 mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                                  <span
+                                    className={`inline-flex items-center px-1.5 py-0.5 rounded border font-mono text-[10px] font-bold tracking-wide ${statDef.tagClass}`}
+                                  >
+                                    {taskStat} +{statXpPreview} XP
+                                  </span>
+                                  <span className="font-mono text-sky-300 font-semibold">
+                                    {task.difficulty}-Rank
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-mono tabular-nums text-slate-200">
+                                    +{preview.xp} XP
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-mono tabular-nums text-purple-300">
+                                    +{preview.rewardPoints} pts
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-mono tabular-nums text-rose-400">
+                                    Miss: -{missLoss} XP
+                                  </span>
+                                  {parentGoal && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="truncate max-w-[180px] text-sky-200/80">
+                                        {parentGoal.title}
+                                      </span>
+                                    </>
+                                  )}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-end gap-1 pl-[56px] sm:pl-0 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setSplitTargetTask(task)}
+                                aria-label={`Split or adjust time for ${task.title}`}
+                                className="min-h-[44px] sm:min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs text-sky-300/90 hover:text-sky-100 hover:bg-sky-500/15 transition-colors whitespace-nowrap inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Scissors className="w-3.5 h-3.5" />
+                                <span>Split / Time</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleMarkTaskMissed(task)}
+                                className="min-h-[44px] sm:min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs text-rose-300/85 hover:text-rose-200 hover:bg-rose-950/35 transition-colors whitespace-nowrap cursor-pointer"
+                              >
+                                Mark Missed
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteTask(task.id)}
+                                aria-label={`Delete ${task.title}`}
+                                className="min-w-[44px] min-h-[44px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center rounded-lg text-slate-500 hover:text-rose-400 transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. Side Quests (Quick standalone to-dos) */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Compass className="w-4 h-4 text-purple-400" />
+                      <h2 className="text-base font-semibold text-slate-100">
+                        Side Quests ({pendingSideQuests.length})
+                      </h2>
+                      <span className="hidden sm:inline text-xs text-slate-400">
+                        · Quick standalone to-do tasks
+                      </span>
+                    </div>
+                  </div>
+
+                  {pendingSideQuests.length === 0 ? (
+                    <div className="system-panel rounded-2xl p-5 text-sm text-slate-400">
+                      No pending Side Quests for this date. Switch the quick-add toggle above to Side Quest to add a standalone to-do.
+                    </div>
+                  ) : (
+                    <div className="system-panel rounded-2xl divide-y divide-slate-800/80">
+                      {pendingSideQuests.map((task) => {
+                        const preview = calculateTaskReward(
+                          task.difficulty,
+                          profile.currentStreak,
+                          Boolean(profile.penalty?.active)
+                        );
+                        const missLoss = DIFFICULTY_TABLE[task.difficulty].penaltyXpLoss;
+                        const taskStat = getTaskPrimaryStat(task, goals);
+                        const statDef = ATTRIBUTE_DEFINITIONS[taskStat];
+                        const statXpPreview = getStatXpForDifficulty(task.difficulty);
+
+                        return (
+                          <div
+                            key={task.id}
+                            className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 hover:bg-slate-900/40 transition-colors"
+                          >
+                            <div className="flex items-start sm:items-center gap-3 min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => handleCompleteTask(task)}
+                                aria-label={`Complete ${task.title}`}
+                                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-purple-400 hover:bg-purple-500/15 hover:text-sky-300 transition-colors active:scale-95 shrink-0 cursor-pointer"
+                              >
+                                <Circle className="w-6 h-6" />
+                              </button>
+                              <div className="min-w-0 pt-0.5 sm:pt-0">
+                                <p className="text-sm sm:text-base font-medium text-slate-100 line-clamp-2 sm:truncate break-words">
+                                  {task.title}
+                                </p>
+                                <p className="text-xs text-slate-400 mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                                  <span
+                                    className={`inline-flex items-center px-1.5 py-0.5 rounded border font-mono text-[10px] font-bold tracking-wide ${statDef.tagClass}`}
+                                  >
+                                    {taskStat} +{statXpPreview} XP
+                                  </span>
+                                  <span className="font-mono text-purple-300 font-semibold">
+                                    {task.difficulty}-Rank
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-mono tabular-nums text-slate-200">
+                                    +{preview.xp} XP
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-mono tabular-nums text-purple-300">
+                                    +{preview.rewardPoints} pts
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-mono tabular-nums text-rose-400">
+                                    Miss: -{missLoss} XP
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>Side To-Do</span>
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-end gap-1 pl-[56px] sm:pl-0 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setSplitTargetTask(task)}
+                                aria-label={`Split or adjust time for ${task.title}`}
+                                className="min-h-[44px] sm:min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs text-sky-300/90 hover:text-sky-100 hover:bg-sky-500/15 transition-colors whitespace-nowrap inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Scissors className="w-3.5 h-3.5" />
+                                <span>Split / Time</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleMarkTaskMissed(task)}
+                                className="min-h-[44px] sm:min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs text-rose-300/85 hover:text-rose-200 hover:bg-rose-950/35 transition-colors whitespace-nowrap cursor-pointer"
+                              >
+                                Mark Missed
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteTask(task.id)}
+                                aria-label={`Delete ${task.title}`}
+                                className="min-w-[44px] min-h-[44px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center rounded-lg text-slate-500 hover:text-rose-400 transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Completed Quests */}
+            {completedSelectedTasks.length > 0 && (
+              <div className="space-y-3">
+                <h3 className="text-sm font-medium text-slate-400">
+                  Completed ({completedSelectedTasks.length})
+                </h3>
+                <div className="system-panel rounded-2xl divide-y divide-slate-800/70 opacity-75">
+                  {completedSelectedTasks.map((task) => {
+                    const qType = getTaskQuestType(task);
+                    return (
+                      <div
+                        key={task.id}
+                        className="px-4 py-3 flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <CheckCircle2 className="w-5 h-5 text-purple-400 shrink-0 ml-2.5 mr-2" />
+                          <div className="min-w-0">
+                            <p className="text-sm text-slate-300 line-through truncate">
+                              {task.title}
+                            </p>
+                            <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
+                              {getTaskPrimaryStat(task, goals)} +
+                              {task.statXpAwarded || getStatXpForDifficulty(task.difficulty)} XP ·{' '}
+                              {qType === 'main' ? 'Main Quest' : 'Side Quest'} · {task.difficulty}-Rank · +
+                              {task.xpAwarded || DIFFICULTY_TABLE[task.difficulty].baseXp} XP
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteTask(task.id)}
+                          aria-label={`Remove completed ${task.title}`}
+                          className="min-w-[44px] min-h-[44px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center rounded-lg text-slate-600 hover:text-rose-400 transition-colors shrink-0 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* TAB 2: GOALS & PROGRESS BARS */}
+        {activeTab === 'goals' && (
+          <section className="space-y-6">
+            <CompressedHunterCard
+              profile={profile}
+              todayCompletedCount={todayCompletedCount}
+              todayTotalCount={todayAllTasks.length}
+              onOpenHunterSection={() => setActiveTab('hunter')}
+            />
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-xl font-semibold text-slate-100">Active Goals</h2>
+                <p className="text-sm text-slate-400 mt-0.5">
+                  Track long-term goal completion bars across all broken-down daily quests.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPlannerOpen(true)}
+                className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-xl system-btn-primary font-semibold text-sm transition-all whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Create Goal</span>
+              </button>
+            </div>
+
+            {goals.length === 0 ? (
+              <div className="system-panel rounded-2xl p-10 text-center space-y-4">
+                <Target className="w-8 h-8 text-purple-400 mx-auto" />
+                <div className="space-y-1">
+                  <h3 className="text-base font-semibold text-slate-100">No Goals Active</h3>
+                  <p className="text-sm text-slate-400 max-w-md mx-auto">
+                    Add your desired goal and let the planner break it down into easy daily quests with XP rewards.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPlannerOpen(true)}
+                  className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl system-btn-primary font-semibold text-sm transition-all cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Create First Goal</span>
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                {goals.map((goal) => {
+                  const goalTasks = [...tasks.filter((t) => t.goalId === goal.id)].sort((a, b) =>
+                    a.scheduledDate.localeCompare(b.scheduledDate)
+                  );
+                  const totalCount = Math.max(goal.totalSteps, goalTasks.length, 1);
+                  const doneCount = Math.max(
+                    goal.completedSteps,
+                    goalTasks.filter((t) => t.completed).length
+                  );
+                  const pct = Math.min(100, Math.round((doneCount / totalCount) * 100));
+                  const upcomingTasks = goalTasks.filter((t) => !t.completed);
+                  const immediateSteps = upcomingTasks.slice(0, 2);
+                  const isScheduleExpanded = expandedGoalScheduleIds.includes(goal.id);
+
+                  const formatGoalStepDate = (dateKey: string): string => {
+                    if (dateKey === todayKey) return 'Today';
+                    const dToday = new Date(`${todayKey}T00:00:00`);
+                    const dTask = new Date(`${dateKey}T00:00:00`);
+                    if (Number.isNaN(dTask.getTime())) return dateKey;
+                    const diff = Math.round(
+                      (dTask.getTime() - dToday.getTime()) / (1000 * 60 * 60 * 24)
+                    );
+                    if (diff === 1) return 'Tomorrow';
+                    return dTask.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+                  };
+
+                  const groupedScheduleWeeks = (() => {
+                    if (!isScheduleExpanded) return [];
+                    const dToday = new Date(`${todayKey}T00:00:00`);
+                    const groups = new Map<string, DailyTask[]>();
+                    for (const st of upcomingTasks) {
+                      const dTask = new Date(`${st.scheduledDate}T00:00:00`);
+                      const diff = Number.isNaN(dTask.getTime())
+                        ? 0
+                        : Math.max(
+                            0,
+                            Math.round((dTask.getTime() - dToday.getTime()) / (1000 * 60 * 60 * 24))
+                          );
+                      const weekIdx = Math.floor(diff / 7) + 1;
+                      const label = `Week ${weekIdx}`;
+                      const arr = groups.get(label) ?? [];
+                      arr.push(st);
+                      groups.set(label, arr);
+                    }
+                    return Array.from(groups.entries());
+                  })();
+
+                  return (
+                    <div key={goal.id} className="system-panel rounded-2xl p-5 space-y-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="space-y-1">
+                          <p className="text-xs text-slate-400">
+                            <span className="text-purple-300">{goal.category}</span>
+                            <span className="mx-1.5" aria-hidden="true">·</span>
+                            <span className="font-mono tabular-nums">{goal.targetDays}d horizon</span>
+                          </p>
+                          <h3 className="text-lg font-semibold text-slate-100">{goal.title}</h3>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteGoal(goal.id)}
+                          aria-label={`Delete goal ${goal.title}`}
+                          className="min-w-[44px] min-h-[44px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center rounded-lg text-slate-500 hover:text-rose-400 transition-colors shrink-0 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-slate-400">Goal Completion</span>
+                          <span className="font-mono tabular-nums text-sky-300 font-semibold">
+                            {doneCount}/{totalCount} steps · {pct}%
+                          </span>
+                        </div>
+                        <div className="h-2.5 w-full rounded-full bg-slate-900 overflow-hidden border border-slate-800">
+                          <div
+                            className="h-full system-gradient-bar transition-all duration-300"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      {goalTasks.some((t) => !t.completed && t.scheduledDate < todayKey) && (
+                        <div className="rounded-xl border border-amber-500/35 bg-amber-950/20 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="text-amber-200">
+                            {goalTasks.filter((t) => !t.completed && t.scheduledDate < todayKey).length} missed step(s) delaying progress
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleRestructureGoalNow(goal.id)}
+                            className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-lg border border-amber-400/50 bg-amber-500/15 hover:bg-amber-500/25 text-amber-100 font-semibold transition-colors cursor-pointer"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            <span>Rebalance Plan</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {upcomingTasks.length > 0 ? (
+                        <div className="pt-2 border-t border-slate-800/80 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs font-medium text-slate-400">
+                              {isScheduleExpanded ? 'Full Upcoming Schedule' : 'Next Up'}
+                            </p>
+                            {upcomingTasks.length > 2 && (
+                              <button
+                                type="button"
+                                aria-expanded={isScheduleExpanded}
+                                onClick={() =>
+                                  setExpandedGoalScheduleIds((prev) =>
+                                    prev.includes(goal.id)
+                                      ? prev.filter((id) => id !== goal.id)
+                                      : [...prev, goal.id]
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 min-h-[44px] sm:min-h-[32px] px-2 -my-2 text-xs font-medium text-sky-300 hover:text-sky-200 cursor-pointer"
+                              >
+                                <span>
+                                  {isScheduleExpanded
+                                    ? 'Collapse schedule'
+                                    : `View schedule (${upcomingTasks.length})`}
+                                </span>
+                                {isScheduleExpanded ? (
+                                  <ChevronUp className="w-3.5 h-3.5" />
+                                ) : (
+                                  <ChevronDown className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            )}
+                          </div>
+
+                          {!isScheduleExpanded ? (
+                            <ul className="space-y-1.5">
+                              {immediateSteps.map((st) => (
+                                <li
+                                  key={st.id}
+                                  className="flex items-center justify-between gap-2 text-sm text-slate-200"
+                                >
+                                  <span className="truncate">{st.title}</span>
+                                  <span className="font-mono tabular-nums text-xs text-purple-300 shrink-0">
+                                    {formatGoalStepDate(st.scheduledDate)} · {st.difficulty}-Rank
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <div className="max-h-60 overflow-y-auto pr-1 space-y-3">
+                              {groupedScheduleWeeks.map(([weekLabel, weekItems]) => (
+                                <div key={weekLabel} className="space-y-1.5">
+                                  <p className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
+                                    {weekLabel} · {weekItems.length}{' '}
+                                    {weekItems.length === 1 ? 'quest' : 'quests'}
+                                  </p>
+                                  <ul className="space-y-1 border-l border-slate-800 pl-2.5">
+                                    {weekItems.map((st) => (
+                                      <li
+                                        key={st.id}
+                                        className="flex items-center justify-between gap-2 text-xs text-slate-200"
+                                      >
+                                        <span
+                                          className={`truncate ${
+                                            st.difficulty === 'S'
+                                              ? 'text-purple-200 font-medium'
+                                              : ''
+                                          }`}
+                                        >
+                                          {st.title}
+                                        </span>
+                                        <span className="font-mono tabular-nums text-slate-400 shrink-0">
+                                          {formatGoalStepDate(st.scheduledDate)} · {st.difficulty}
+                                        </span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-sky-300 pt-2 border-t border-slate-800/80">
+                          All scheduled steps completed.
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* TAB 3: REWARD SHOP */}
+        {activeTab === 'rewards' && (
+          <RewardShopView
+            rewardPoints={profile.rewardPoints}
+            streakShields={profile.streakShields}
+            rewards={rewards}
+            onRedeem={handleRedeemReward}
+            onCreateReward={handleCreateReward}
+            onDeleteReward={handleDeleteReward}
+          />
+        )}
+
+        {/* TAB 4: PROFILE, AVATAR, RANKS, BADGES, NOTIFICATIONS & CLOUD SYNC */}
+        {activeTab === 'profile' && (
+          <ProfileBadgesView
+            profile={profile}
+            notificationPrefs={profile.notificationPrefs}
+            pushSchedule={webPushSchedule}
+            isCloudSignedIn={isCloudMode}
+            userEmail={user?.email}
+            onSignIn={handleSignIn}
+            onSignOut={handleSignOut}
+            onUpdateSettings={handleUpdateSettings}
+            onTriggerTestAlert={(t, d) => showToast(t, d, 'info')}
+            onTriggerEodCheckIn={() => setEodModalOpen(true)}
+            onResetProgress={handleResetProgress}
+            onUpdatePartnerTaskBank={handleUpdatePartnerTaskBank}
+            evaluations={evaluations}
+            onRunMonthlyEvaluation={handleRunMonthlyEvaluationManual}
+            onAcceptEvaluationBossQuest={handleAcceptEvaluationBossQuest}
+            aiBusy={aiInFlight}
+            lastAIProvider={lastAIProvider}
+            aiQuota={aiQuota}
+          />
+        )}
+      </main>
+
+      {/* Mobile Fixed Bottom Thumb-Zone Navigation (Total sticky height <= 15% viewport) */}
+      <nav
+        aria-label="Mobile Navigation"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-[#2a3655] bg-[#0b0e17]/95 backdrop-blur-md pb-safe"
+      >
+        <div className="grid grid-cols-5 h-14 items-center">
+          {(
+            [
+              { id: 'hunter', label: 'Hunter', Icon: Shield },
+              { id: 'quests', label: 'Quests', Icon: ListChecks },
+              { id: 'goals', label: 'Goals', Icon: Target },
+              { id: 'rewards', label: 'Rewards', Icon: ShoppingBag },
+              { id: 'profile', label: 'Profile', Icon: Award },
+            ] as const
+          ).map(({ id, label, Icon }) => {
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveTab(id)}
+                className={`h-full flex flex-col items-center justify-center gap-0.5 transition-all active:scale-95 cursor-pointer ${
+                  active
+                    ? 'text-[#38bdf8] drop-shadow-[0_0_8px_rgba(56,189,248,0.6)]'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+                <span className="text-[10px] font-medium tracking-tight">{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      <GoalPlannerModal
+        open={plannerOpen}
+        onClose={() => setPlannerOpen(false)}
+        aiBusy={aiInFlight}
+        aiQuotaReached={aiQuotaReached}
+        onPreparePlan={handlePrepareGoalPlan}
+        onLookupQuestionBank={handleLookupQuestionBank}
+        onRequestBreakdown={handleRequestBreakdown}
+        onSaveGoal={handleSaveGoal}
+      />
+
+      <SocialShareModal
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        profile={profile}
+        isCloudSignedIn={isCloudMode}
+        onPublishCard={handlePublishCard}
+      />
+
+      <EndOfDayCheckInModal
+        open={eodModalOpen}
+        onClose={() => setEodModalOpen(false)}
+        todayKey={todayKey}
+        todayTasks={todayAllTasks}
+        overdueGoalTasks={getOverdueGoalTasks(tasks, goals, todayKey)}
+        goals={goals}
+        currentStreak={profile.currentStreak}
+        streakShields={profile.streakShields}
+        isPenaltyActive={Boolean(profile.penalty?.active)}
+        aiBusy={aiInFlight}
+        aiQuotaReached={aiQuotaReached}
+        onRequestEvaluation={handleRequestEvaluation}
+        onCompleteTask={handleCompleteTask}
+        onShiftTask={handleShiftTask}
+        onShiftTasksBulk={handleShiftTasksBulk}
+        onOpenSplitTask={(t) => setSplitTargetTask(t)}
+      />
+
+      <SplitOrExtendTaskModal
+        task={splitTargetTask}
+        parentGoal={
+          splitTargetTask ? goals.find((g) => g.id === splitTargetTask.goalId) : undefined
+        }
+        todayKey={todayKey}
+        currentStreak={profile.currentStreak}
+        isPenaltyActive={Boolean(profile.penalty?.active)}
+        onClose={() => setSplitTargetTask(null)}
+        onSplitTask={handleSplitTask}
+        onExtendTask={handleExtendTask}
+      />
+
+      <PenaltyModal
+        open={penaltyModalOpen}
+        penalty={profile.penalty}
+        currentXp={profile.totalXp}
+        partnerTaskBank={profile.partnerTaskBank ?? []}
+        dimensionSecondsLeft={dimensionSecondsLeft}
+        aiBusy={aiInFlight}
+        aiQuotaReached={aiQuotaReached}
+        onRequestPenaltyDirective={handleRequestPenaltyDirective}
+        onGenerateSystemTask={handleGenerateDimensionSystemTask}
+        onDrawPartnerTask={handleDrawPartnerTask}
+        onClose={() => setPenaltyModalOpen(false)}
+        onChooseDeductXp={handleChooseDeductXp}
+        onChoosePenaltyDimension={handleChoosePenaltyDimension}
+        onCompleteDimensionTask={handleCompleteDimensionTask}
+        onAbandonDimension={handleAbandonDimension}
+      />
+
+      <OfflineIndicator />
+      <SystemNotificationHost />
+    </div>
+  );
+}

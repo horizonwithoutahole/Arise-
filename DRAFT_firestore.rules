@@ -1,0 +1,467 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny all paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateKey(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidMonthKey(val) {
+      return val is string && val.size() == 7 && val.matches('^\\d{4}-\\d{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidStringList(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 64));
+    }
+
+    function isValidPartnerTaskBank(arr) {
+      return arr is list
+        && arr.size() <= 30
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() >= 1 && arr[0].size() <= 100));
+    }
+
+    // --- Validation Blueprints ---
+    function isValidPenalty(p) {
+      return p == null || (
+        p is map
+        && p.keys().hasAll(['active', 'triggeredDate', 'missedTasksCount', 'xpDeducted', 'recoveryTarget', 'recoveryCompleted', 'reason'])
+        && p.keys().hasOnly([
+          'active', 'mode', 'triggeredDate', 'missedTasksCount', 'missedRanks',
+          'xpDeducted', 'pendingPenaltyXp', 'recoveryTarget', 'recoveryCompleted',
+          'reason', 'dimensionExpiresAt', 'dimensionSystemTask', 'dimensionPartnerTask'
+        ])
+        && p.active is bool
+        && (!('mode' in p) || p.mode in ['warning', 'choice', 'dimension', 'recovery'])
+        && isValidDateKey(p.triggeredDate)
+        && p.missedTasksCount is number && p.missedTasksCount >= 0 && p.missedTasksCount <= 100
+        && (!('missedRanks' in p) || (p.missedRanks is list && p.missedRanks.size() <= 20 && (p.missedRanks.size() == 0 || p.missedRanks[0] in ['E', 'D', 'C', 'B', 'A', 'S'])))
+        && p.xpDeducted is number && p.xpDeducted >= 0 && p.xpDeducted <= 10000
+        && (!('pendingPenaltyXp' in p) || (p.pendingPenaltyXp is number && p.pendingPenaltyXp >= 0 && p.pendingPenaltyXp <= 10000))
+        && p.recoveryTarget is number && p.recoveryTarget >= 1 && p.recoveryTarget <= 10
+        && p.recoveryCompleted is number && p.recoveryCompleted >= 0 && p.recoveryCompleted <= 10
+        && p.reason is string && p.reason.size() <= 200
+        && (!('dimensionExpiresAt' in p) || p.dimensionExpiresAt == null || (p.dimensionExpiresAt is number && p.dimensionExpiresAt >= 0 && p.dimensionExpiresAt <= 9999999999999))
+        && (!('dimensionSystemTask' in p) || p.dimensionSystemTask == null || (
+          p.dimensionSystemTask is map
+          && p.dimensionSystemTask.keys().hasAll(['task', 'minutes'])
+          && p.dimensionSystemTask.keys().hasOnly(['task', 'minutes'])
+          && p.dimensionSystemTask.task is string && p.dimensionSystemTask.task.size() >= 1 && p.dimensionSystemTask.task.size() <= 160
+          && p.dimensionSystemTask.minutes is number && p.dimensionSystemTask.minutes >= 1 && p.dimensionSystemTask.minutes <= 30
+        ))
+        && (!('dimensionPartnerTask' in p) || p.dimensionPartnerTask == null || (p.dimensionPartnerTask is string && p.dimensionPartnerTask.size() <= 120))
+      );
+    }
+
+    function isValidNotificationPrefs(prefs) {
+      return prefs is map
+        && prefs.keys().hasAll(['enabled', 'reminderTime'])
+        && prefs.keys().hasOnly(['enabled', 'reminderTime', 'eodEnabled', 'eodTime'])
+        && prefs.enabled is bool
+        && prefs.reminderTime is string && prefs.reminderTime.size() == 5 && prefs.reminderTime.matches('^\\d{2}:\\d{2}$')
+        && (!('eodEnabled' in prefs) || prefs.eodEnabled is bool)
+        && (!('eodTime' in prefs) || (prefs.eodTime is string && prefs.eodTime.size() == 5 && prefs.eodTime.matches('^\\d{2}:\\d{2}$')));
+    }
+
+    function isValidMonthStartSnapshot(snap) {
+      return snap == null || (
+        snap is map
+        && snap.keys().hasAll(['monthKey', 'level', 'rank'])
+        && snap.keys().hasOnly(['monthKey', 'level', 'rank'])
+        && isValidMonthKey(snap.monthKey)
+        && snap.level is number && snap.level >= 1 && snap.level <= 999
+        && snap.rank in ['E', 'D', 'C', 'B', 'A', 'S', 'SS']
+      );
+    }
+
+    function isValidAttributeEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['level', 'xp'])
+        && entry.keys().hasOnly(['level', 'xp'])
+        && entry.level is number && entry.level >= 1 && entry.level <= 999
+        && entry.xp is number && entry.xp >= 0 && entry.xp <= 99;
+    }
+
+    function isValidAttributes(attrs) {
+      return attrs is map
+        && attrs.keys().hasAll(['STR', 'AGI', 'VIT', 'INT', 'PER'])
+        && attrs.keys().hasOnly(['STR', 'AGI', 'VIT', 'INT', 'PER'])
+        && isValidAttributeEntry(attrs.STR)
+        && isValidAttributeEntry(attrs.AGI)
+        && isValidAttributeEntry(attrs.VIT)
+        && isValidAttributeEntry(attrs.INT)
+        && isValidAttributeEntry(attrs.PER);
+    }
+
+    function isValidRecentStatGains(arr) {
+      return arr is list
+        && arr.size() <= 12
+        && (
+          arr.size() == 0 || (
+            arr[0] is map
+            && arr[0].keys().hasAll(['id', 'taskTitle', 'stat', 'xp', 'leveledUp', 'newLevel', 'timestamp'])
+            && arr[0].keys().hasOnly(['id', 'taskTitle', 'stat', 'xp', 'leveledUp', 'newLevel', 'timestamp'])
+            && arr[0].id is string && arr[0].id.size() >= 1 && arr[0].id.size() <= 80
+            && arr[0].taskTitle is string && arr[0].taskTitle.size() >= 1 && arr[0].taskTitle.size() <= 120
+            && arr[0].stat in ['STR', 'AGI', 'VIT', 'INT', 'PER']
+            && arr[0].xp is number && arr[0].xp >= 0 && arr[0].xp <= 1000
+            && arr[0].leveledUp is bool
+            && arr[0].newLevel is number && arr[0].newLevel >= 1 && arr[0].newLevel <= 999
+            && arr[0].timestamp is string && arr[0].timestamp.size() >= 1 && arr[0].timestamp.size() <= 40
+          )
+        );
+    }
+
+    function isValidHunterProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'equippedTitle', 'totalXp', 'rewardPoints',
+          'currentStreak', 'longestStreak', 'lastActiveDate', 'lastRolloverDate',
+          'tasksCompleted', 'goalsCompleted', 'penaltiesCleared', 'streakShields',
+          'unlockedBadgeIds', 'dailyHistory', 'notificationPrefs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'equippedTitle', 'avatarId', 'hunterId', 'totalXp', 'rewardPoints',
+          'currentStreak', 'longestStreak', 'lastActiveDate', 'lastRolloverDate',
+          'lastEvaluationDate', 'lastWeeklyEvalDate', 'lastMonthlyEvalMonth', 'monthStartSnapshot',
+          'tasksCompleted', 'goalsCompleted', 'penaltiesCleared', 'streakShields',
+          'unlockedBadgeIds', 'partnerTaskBank', 'penalty', 'dailyHistory',
+          'attributes', 'recentStatGains', 'notificationPrefs', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.equippedTitle is string && data.equippedTitle.size() >= 1 && data.equippedTitle.size() <= 60
+        && (!('avatarId' in data) || data.avatarId in ['shadow_monarch', 'blood_knight', 'light_hunter', 'dai_hero', 'vladilena_milize'])
+        && (!('hunterId' in data) || (data.hunterId is string && data.hunterId.size() == 5 && data.hunterId.matches('^\\d{5}$')))
+        && data.totalXp is number && data.totalXp >= 0 && data.totalXp <= 100000000
+        && data.rewardPoints is number && data.rewardPoints >= 0 && data.rewardPoints <= 10000000
+        && data.currentStreak is number && data.currentStreak >= 0 && data.currentStreak <= 10000
+        && data.longestStreak is number && data.longestStreak >= 0 && data.longestStreak <= 10000
+        && isValidDateKey(data.lastActiveDate)
+        && isValidDateKey(data.lastRolloverDate)
+        && (!('lastEvaluationDate' in data) || data.lastEvaluationDate == null || isValidDateKey(data.lastEvaluationDate))
+        && (!('lastWeeklyEvalDate' in data) || data.lastWeeklyEvalDate == null || isValidDateKey(data.lastWeeklyEvalDate))
+        && (!('lastMonthlyEvalMonth' in data) || data.lastMonthlyEvalMonth == null || isValidMonthKey(data.lastMonthlyEvalMonth))
+        && (!('monthStartSnapshot' in data) || isValidMonthStartSnapshot(data.monthStartSnapshot))
+        && data.tasksCompleted is number && data.tasksCompleted >= 0 && data.tasksCompleted <= 1000000
+        && data.goalsCompleted is number && data.goalsCompleted >= 0 && data.goalsCompleted <= 100000
+        && data.penaltiesCleared is number && data.penaltiesCleared >= 0 && data.penaltiesCleared <= 100000
+        && data.streakShields is number && data.streakShields >= 0 && data.streakShields <= 99
+        && isValidStringList(data.unlockedBadgeIds, 30)
+        && (!('partnerTaskBank' in data) || isValidPartnerTaskBank(data.partnerTaskBank))
+        && (!('penalty' in data) || isValidPenalty(data.penalty))
+        && data.dailyHistory is map && data.dailyHistory.size() <= 60
+        && (!('attributes' in data) || isValidAttributes(data.attributes))
+        && (!('recentStatGains' in data) || isValidRecentStatGains(data.recentStatGains))
+        && isValidNotificationPrefs(data.notificationPrefs)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGoal(data, userId, goalId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'category', 'targetDays',
+          'completedSteps', 'totalSteps', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'category', 'targetDays',
+          'completedSteps', 'totalSteps', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == goalId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.category in ['Fitness', 'Career', 'Skill', 'Mindset', 'Finance', 'Creative']
+        && data.targetDays is number && data.targetDays >= 1 && data.targetDays <= 365
+        && data.completedSteps is number && data.completedSteps >= 0 && data.completedSteps <= 1000
+        && data.totalSteps is number && data.totalSteps >= 1 && data.totalSteps <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDailyTask(data, userId, taskId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'goalId', 'title', 'difficulty', 'scheduledDate',
+          'completed', 'isRecoveryQuest', 'xpAwarded', 'rewardPointsAwarded',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'goalId', 'questType', 'title', 'difficulty', 'scheduledDate',
+          'completed', 'isRecoveryQuest', 'xpAwarded', 'rewardPointsAwarded',
+          'primaryStat', 'statXpAwarded', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == taskId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.goalId is string && isValidId(data.goalId)
+        && (!('questType' in data) || data.questType in ['main', 'side'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.difficulty in ['E', 'D', 'C', 'B', 'A', 'S']
+        && isValidDateKey(data.scheduledDate)
+        && data.completed is bool
+        && data.isRecoveryQuest is bool
+        && data.xpAwarded is number && data.xpAwarded >= 0 && data.xpAwarded <= 10000
+        && data.rewardPointsAwarded is number && data.rewardPointsAwarded >= 0 && data.rewardPointsAwarded <= 10000
+        && (!('primaryStat' in data) || data.primaryStat in ['STR', 'AGI', 'VIT', 'INT', 'PER'])
+        && (!('statXpAwarded' in data) || (data.statXpAwarded is number && data.statXpAwarded >= 0 && data.statXpAwarded <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRewardItem(data, userId, rewardId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'description', 'cost', 'category',
+          'redeemedCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'description', 'cost', 'category',
+          'redeemedCount', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == rewardId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+        && data.description is string && data.description.size() <= 240
+        && data.cost is number && data.cost >= 1 && data.cost <= 100000
+        && data.category in ['Leisure', 'Entertainment', 'Social', 'System Buff']
+        && data.redeemedCount is number && data.redeemedCount >= 0 && data.redeemedCount <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHunterCard(data, cardId) {
+      return data.keys().hasAll([
+          'cardId', 'ownerId', 'displayName', 'equippedTitle', 'rank',
+          'level', 'totalXp', 'currentStreak', 'longestStreak',
+          'tasksCompleted', 'unlockedBadgeIds', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'cardId', 'ownerId', 'displayName', 'equippedTitle', 'avatarId', 'rank',
+          'level', 'totalXp', 'currentStreak', 'longestStreak',
+          'tasksCompleted', 'unlockedBadgeIds', 'createdAt', 'updatedAt'
+        ])
+        && data.cardId is string && data.cardId == cardId && isValidId(data.cardId)
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.equippedTitle is string && data.equippedTitle.size() >= 1 && data.equippedTitle.size() <= 60
+        && (!('avatarId' in data) || data.avatarId in ['shadow_monarch', 'blood_knight', 'light_hunter', 'dai_hero', 'vladilena_milize'])
+        && data.rank in ['E', 'D', 'C', 'B', 'A', 'S', 'SS']
+        && data.level is number && data.level >= 1 && data.level <= 999
+        && data.totalXp is number && data.totalXp >= 0 && data.totalXp <= 100000000
+        && data.currentStreak is number && data.currentStreak >= 0 && data.currentStreak <= 10000
+        && data.longestStreak is number && data.longestStreak >= 0 && data.longestStreak <= 10000
+        && data.tasksCompleted is number && data.tasksCompleted >= 0 && data.tasksCompleted <= 1000000
+        && isValidStringList(data.unlockedBadgeIds, 30)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSystemEvaluation(data, userId, evaluationId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'type', 'periodKey', 'generatedDate',
+          'bossQuestAdded', 'stats', 'aiResult', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'type', 'periodKey', 'generatedDate',
+          'bossQuestAdded', 'stats', 'aiResult', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == evaluationId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.type in ['weekly', 'monthly']
+        && data.periodKey is string && data.periodKey.size() >= 7 && data.periodKey.size() <= 16
+        && isValidDateKey(data.generatedDate)
+        && data.bossQuestAdded is bool
+        && data.stats is map && data.stats.keys().size() <= 20
+        && data.aiResult is map && data.aiResult.keys().size() <= 12
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidHunterProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidHunterProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'equippedTitle', 'avatarId', 'notificationPrefs', 'partnerTaskBank', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'partnerTaskBank', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'totalXp', 'rewardPoints', 'currentStreak', 'longestStreak',
+            'lastActiveDate', 'lastRolloverDate', 'lastEvaluationDate',
+            'lastWeeklyEvalDate', 'lastMonthlyEvalMonth', 'monthStartSnapshot',
+            'tasksCompleted', 'goalsCompleted', 'penaltiesCleared', 'streakShields',
+            'unlockedBadgeIds', 'penalty', 'dailyHistory', 'hunterId',
+            'attributes', 'recentStatGains', 'updatedAt'
+          ])
+        );
+      allow delete: if false;
+
+      match /goals/{goalId} {
+        allow get: if isValidId(userId) && isValidId(goalId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(goalId)
+          && isOwner(userId)
+          && isValidGoal(incoming(), userId, goalId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId) && isValidId(goalId)
+          && isOwner(userId)
+          && isValidGoal(incoming(), userId, goalId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'category', 'targetDays', 'completedSteps', 'totalSteps', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(goalId) && isOwner(userId);
+      }
+
+      match /tasks/{taskId} {
+        allow get: if isValidId(userId) && isValidId(taskId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(taskId)
+          && isOwner(userId)
+          && isValidDailyTask(incoming(), userId, taskId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && (
+            incoming().isRecoveryQuest == true ||
+            (incoming().questType == 'side' && incoming().goalId == 'side_quest') ||
+            exists(/databases/$(database)/documents/users/$(userId)/goals/$(incoming().goalId))
+          );
+        allow update: if isValidId(userId) && isValidId(taskId)
+          && isOwner(userId)
+          && existing().completed == false
+          && isValidDailyTask(incoming(), userId, taskId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().goalId == existing().goalId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'difficulty', 'scheduledDate', 'completed', 'xpAwarded',
+            'rewardPointsAwarded', 'primaryStat', 'statXpAwarded', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(taskId) && isOwner(userId);
+      }
+
+      match /rewards/{rewardId} {
+        allow get: if isValidId(userId) && isValidId(rewardId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(rewardId)
+          && isOwner(userId)
+          && isValidRewardItem(incoming(), userId, rewardId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId) && isValidId(rewardId)
+          && isOwner(userId)
+          && isValidRewardItem(incoming(), userId, rewardId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'cost', 'category', 'redeemedCount', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(rewardId) && isOwner(userId);
+      }
+
+      match /evaluations/{evaluationId} {
+        allow get: if isValidId(userId) && isValidId(evaluationId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(evaluationId)
+          && isOwner(userId)
+          && isValidSystemEvaluation(incoming(), userId, evaluationId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId) && isValidId(evaluationId)
+          && isOwner(userId)
+          && isValidSystemEvaluation(incoming(), userId, evaluationId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().type == existing().type
+          && incoming().periodKey == existing().periodKey
+          && incoming().generatedDate == existing().generatedDate
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'bossQuestAdded', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(evaluationId) && isOwner(userId);
+      }
+    }
+
+    match /hunterCards/{cardId} {
+      allow get: if isValidId(cardId);
+      allow list: if false;
+      allow create: if isValidId(cardId)
+        && isVerifiedUser()
+        && isValidHunterCard(incoming(), cardId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(cardId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid
+        && isValidHunterCard(incoming(), cardId)
+        && incoming().cardId == existing().cardId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'equippedTitle', 'avatarId', 'rank', 'level', 'totalXp',
+          'currentStreak', 'longestStreak', 'tasksCompleted', 'unlockedBadgeIds', 'updatedAt'
+        ]);
+      allow delete: if isValidId(cardId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+    }
+  }
+}

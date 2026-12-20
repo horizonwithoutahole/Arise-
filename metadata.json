@@ -1,0 +1,6 @@
+{
+  "name": "Arise System",
+  "description": "Solo Leveling-inspired goal, habit, and daily quest tracker with XP ranks, streak penalties, reward store, and cross-device cloud sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
