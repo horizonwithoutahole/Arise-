@@ -7,6 +7,7 @@ import {
   getRankFromXp,
   HunterProfile,
 } from '../lib/systemEngine';
+import { AnimatedModalShell, IconActionButton, TactileButton } from './MotionPrimitives';
 
 interface SocialShareModalProps {
   open: boolean;
@@ -185,8 +186,6 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
     avImg.src = avatar.imagePath;
   }, [open, profile, rank, levelData, avatar.imagePath]);
 
-  if (!open) return null;
-
   const handleDownloadPng = () => {
     if (!canvasRef.current) return;
     const link = document.createElement('a');
@@ -248,8 +247,13 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-black/75 backdrop-blur-sm p-0 md:p-4">
-      <div className="w-full max-w-3xl max-h-[92dvh] overflow-y-auto overscroll-contain system-panel-active rounded-t-3xl md:rounded-2xl p-5 sm:p-6 pb-safe-sheet space-y-5">
+    <AnimatedModalShell
+      open={open}
+      onClose={onClose}
+      maxWidthClass="max-w-3xl"
+      ariaLabel="Share Hunter Status Card"
+    >
+      <div className="w-full max-h-[92dvh] overflow-y-auto overscroll-contain system-panel-active rounded-t-3xl md:rounded-2xl p-5 sm:p-6 pb-safe-sheet space-y-5">
         <div className="md:hidden w-10 h-1 rounded-full bg-slate-700/80 mx-auto -mt-1.5 mb-1" aria-hidden="true" />
         <div className="flex items-center justify-between gap-4">
           <div>
@@ -258,14 +262,14 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
               Export your rank card image or publish a live link to share with friends.
             </p>
           </div>
-          <button
-            type="button"
+          <IconActionButton
+            kick="spin"
             onClick={onClose}
             aria-label="Close share modal"
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-100 cursor-pointer"
+            className="min-w-[44px] min-h-[44px] rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800/50 shrink-0"
           >
             <X className="w-5 h-5" />
-          </button>
+          </IconActionButton>
         </div>
 
         <div className="rounded-xl overflow-hidden border border-purple-500/35 bg-[#050711]">
@@ -278,27 +282,25 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
+            <TactileButton
+              lift
               onClick={handleDownloadPng}
               className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-xl system-btn-primary font-semibold text-sm transition-all cursor-pointer"
             >
               <Download className="w-4 h-4" />
               <span>Download Card</span>
-            </button>
+            </TactileButton>
 
-            <button
-              type="button"
+            <TactileButton
               onClick={handleNativeShare}
               className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-xl border border-purple-400/35 bg-purple-500/10 text-purple-200 font-semibold text-sm hover:bg-purple-500/20 transition-colors cursor-pointer"
             >
               <Share2 className="w-4 h-4" />
               <span>Share</span>
-            </button>
+            </TactileButton>
           </div>
 
-          <button
-            type="button"
+          <TactileButton
             disabled={publishing}
             onClick={handlePublishAndCopy}
             className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-xl border border-slate-700 bg-slate-900 text-slate-200 text-sm font-medium hover:border-sky-400/50 transition-colors cursor-pointer"
@@ -311,7 +313,7 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
                   ? 'Publish & Copy Link'
                   : 'Copy App Link'}
             </span>
-          </button>
+          </TactileButton>
         </div>
 
         {shareUrl && (
@@ -320,6 +322,6 @@ export const SocialShareModal: React.FC<SocialShareModalProps> = ({
           </p>
         )}
       </div>
-    </div>
+    </AnimatedModalShell>
   );
 };

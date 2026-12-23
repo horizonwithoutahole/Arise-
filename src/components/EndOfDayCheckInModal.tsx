@@ -23,6 +23,7 @@ import {
   getShiftDayOptions,
   isLongTermGoalTask,
 } from '../lib/goalRescheduleUtils';
+import { AnimatedModalShell, IconActionButton, TactileButton } from './MotionPrimitives';
 
 interface EndOfDayCheckInModalProps {
   open: boolean;
@@ -69,8 +70,6 @@ export const EndOfDayCheckInModal: React.FC<EndOfDayCheckInModalProps> = ({
   const [bulkShifting, setBulkShifting] = useState(false);
 
   const shiftDays = useMemo(() => getShiftDayOptions(todayKey, 6), [todayKey]);
-
-  if (!open) return null;
 
   const remaining = todayTasks.filter((t) => !t.completed);
   const completedCount = todayTasks.filter((t) => t.completed).length;
@@ -219,8 +218,13 @@ export const EndOfDayCheckInModal: React.FC<EndOfDayCheckInModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-black/75 backdrop-blur-sm p-0 md:p-4">
-      <div className="w-full max-w-xl max-h-[92dvh] overflow-y-auto overscroll-contain system-panel-active rounded-t-3xl md:rounded-2xl p-5 sm:p-6 pb-safe-sheet space-y-5">
+    <AnimatedModalShell
+      open={open}
+      onClose={onClose}
+      maxWidthClass="max-w-xl"
+      ariaLabel="End-of-Day Progress Check-In"
+    >
+      <div className="w-full max-h-[92dvh] overflow-y-auto overscroll-contain system-panel-active rounded-t-3xl md:rounded-2xl p-5 sm:p-6 pb-safe-sheet space-y-5">
         <div className="md:hidden w-10 h-1 rounded-full bg-slate-700/80 mx-auto -mt-1.5 mb-1" aria-hidden="true" />
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -237,14 +241,14 @@ export const EndOfDayCheckInModal: React.FC<EndOfDayCheckInModalProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
+          <IconActionButton
+            kick="spin"
             onClick={onClose}
             aria-label="Close end-of-day check-in"
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-100 cursor-pointer"
+            className="min-w-[44px] min-h-[44px] rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800/50 shrink-0"
           >
             <X className="w-5 h-5" />
-          </button>
+          </IconActionButton>
         </div>
 
         {/* System End-of-Day Log */}
@@ -387,15 +391,15 @@ export const EndOfDayCheckInModal: React.FC<EndOfDayCheckInModalProps> = ({
         )}
 
         <div className="flex justify-end pt-1">
-          <button
-            type="button"
+          <TactileButton
+            lift
             onClick={onClose}
             className="min-h-[44px] px-5 py-2 rounded-xl system-btn-primary font-semibold text-sm transition-all cursor-pointer"
           >
             Done Logging
-          </button>
+          </TactileButton>
         </div>
       </div>
-    </div>
+    </AnimatedModalShell>
   );
 };

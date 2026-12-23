@@ -12,12 +12,18 @@ import {
 import {
   doc,
   getDocFromServer,
-  getFirestore,
+  initializeFirestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = initializeFirestore(
+  app,
+  {
+    experimentalAutoDetectLongPolling: true,
+  },
+  firebaseConfig.firestoreDatabaseId
+);
 export const auth = getAuth(app);
 
 void setPersistence(auth, browserLocalPersistence).catch(() => {
@@ -84,11 +90,20 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<void> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    const code = (error as { code?: string })?.code ?? '';
+    const message = error instanceof Error ? error.message : String(error);
+    if (
+      code === 'unavailable' ||
+      message.includes('the client is offline')
+    ) {
+      // Transient network or proxy interruption; Firestore retries automatically in the background.
+      console.warn('Firestore temporarily unreachable; retrying connection in background.');
     }
   }
 }

@@ -113,6 +113,7 @@ export interface CompactSystemContext {
   studyDaysPerWeek?: number;
   hasPastedOutline?: boolean;
   pastedOutlineCount?: number;
+  rotaContext?: string;
 }
 
 export interface SystemAISchema<T> {
@@ -232,9 +233,9 @@ export interface MonthlyEvaluationAIResponse {
   };
 }
 
-// Under 60 words: Solo Leveling System persona
+// Under 45 words: terse Solo Leveling System persona
 export const SYSTEM_PERSONA_PROMPT =
-  'You are the Solo Leveling System. Output valid JSON only. Speak in a cold, terse tone starting messages with "[SYSTEM] ". Never use emojis. Never offer praise or encouragement. Be harsh and objective about numbers and missed facts, never about personal character. Maximum 4 sentences.';
+  'You are the Solo Leveling System. Output valid JSON only. Start messages with "[SYSTEM] ". Cold, terse, scannable tone. No emojis, no praise, no filler. Be objective about numbers and missed facts only. Maximum 2 short sentences (under 30 words total).';
 
 export const DAILY_AI_LIMIT = 20;
 export const DAILY_LOOKUP_LIMIT = 5;
@@ -360,13 +361,12 @@ export class SystemAIError extends Error {
 }
 
 export function getMaxTokensForTask(task: SystemAITask): number {
-  if (task === 'breakdown') return 2400;
+  if (task === 'breakdown') return 2200;
   if (task === 'lookup') return 2000;
-  if (task === 'clarify') return 700;
-  if (task === 'evaluation' || task === 'weekly_evaluation' || task === 'monthly_evaluation') {
-    return 600;
-  }
-  return 400;
+  if (task === 'clarify') return 550;
+  if (task === 'monthly_evaluation') return 360;
+  if (task === 'evaluation' || task === 'weekly_evaluation') return 260;
+  return 200;
 }
 
 function getTodayUtcKey(): string {
@@ -383,12 +383,16 @@ function enforceMaxWords(text: string, maxWords = 10): string {
   return words.slice(0, maxWords).join(' ');
 }
 
-function ensureSystemPrefix(text: string, maxSentences = 4): string {
+function ensureSystemPrefix(text: string, maxSentences = 2, maxWords = 34): string {
   const cleaned = stripEmojis(text);
   const withPrefix = cleaned.startsWith('[SYSTEM]') ? cleaned : `[SYSTEM] ${cleaned}`;
   const parts = withPrefix.split(/(?<=[.!?])\s+/).filter(Boolean);
-  if (parts.length <= maxSentences) return withPrefix;
-  return parts.slice(0, maxSentences).join(' ');
+  let out = parts.length <= maxSentences ? withPrefix : parts.slice(0, maxSentences).join(' ');
+  const words = out.split(/\s+/).filter(Boolean);
+  if (words.length > maxWords) {
+    out = `${words.slice(0, maxWords).join(' ').replace(/[,;:\-–—]+$/, '')}.`;
+  }
+  return out;
 }
 
 function enforceMaxSentences(text: string, maxSentences = 1): string {
@@ -664,6 +668,9 @@ export function compactSystemContext(input: Partial<CompactSystemContext>): Comp
   if (typeof input.pastedOutlineCount === 'number' && Number.isFinite(input.pastedOutlineCount)) {
     compact.pastedOutlineCount = Math.max(0, Math.min(500, Math.round(input.pastedOutlineCount)));
   }
+  if (typeof input.rotaContext === 'string' && input.rotaContext.trim()) {
+    compact.rotaContext = stripEmojis(input.rotaContext).slice(0, 600);
+  }
 
   return compact;
 }
@@ -822,7 +829,7 @@ function stableStringify(value: unknown): string {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(',')}}`;
 }
 
-const AI_PROMPT_VERSION = 'v3';
+const AI_PROMPT_VERSION = 'v4';
 
 function buildCacheKey(task: SystemAITask, context: CompactSystemContext): string {
   return crypto
@@ -1611,11 +1618,11 @@ function buildUserPrompt(task: SystemAITask, context: CompactSystemContext): str
       ? `The user ALREADY pasted an outline with ${context.pastedOutlineCount ?? 0} items. Do NOT ask them for a chapter list or table of contents.`
       : 'If the goal is a book, exam, or course with editions/tracks or chapters, you may ask about exact edition/scope or starting chapter.';
     return `Task: Generate 2 to 3 concise, high-impact clarifying questions for the goal "${context.goalTitle}" (category: ${context.category ?? 'Skill'}, horizon: ${context.targetDays ?? 14} days).
-Return ONLY JSON: {"questions":[{"id":"snake_case_id","question":"Short question (max 14 words)","options":["Choice 1","Choice 2","Choice 3"],"defaultOption":"Choice 1","kind":"progress|level|schedule|scope|focus"}]}
+Return ONLY JSON: {"questions":[{"id":"snake_case_id","question":"Short question (max 10 words)","options":["Choice 1","Choice 2","Choice 3"],"defaultOption":"Choice 1","kind":"progress|level|schedule|scope|focus"}]}
 Rules:
 - Ask ONLY questions that materially change the daily plan (e.g., current progress/starting point, skill level, study days per week, review cadence, exact exam/edition scope).
 - ${pastedNote}
-- Each question must have 2 to 4 short tap-friendly options (max 5 words per option).
+- Each question must have 2 to 4 short tap-friendly options (max 4 words per option).
 - Set "defaultOption" to an exact string from "options".
 - Do NOT ask about daily minutes or deadline (already collected).
 - No emojis, no markdown, no filler.`;
@@ -1702,21 +1709,25 @@ Rules:
 - "daily_actions": 3 to 5 distinct, essential actions inside each phase — only important steps.
 - STRICTLY FORBIDDEN: Never include trivial admin/setup filler (installing apps, creating accounts, buying tools, organizing folders, planning schedules, or writing reflections).${context.goalFact ? ` Do NOT put ${context.goalFact.unit_name} numbers or "Day X:" inside "title" or "daily_actions" — code prepends exact daily slices automatically.` : ''}`;
 
-    return `Task: Break down "${context.goalTitle}" (deadline: ${context.deadline}, horizon: ${horizon} days, dailyMinutes: ${context.dailyMinutes}) into high-signal phases that code maps across all active days:${factBlock}${answersBlock}${outlineBlock}
+    const rotaBlock = context.rotaContext
+      ? `\nSaved Shift Rota Constraints (frame tasks cleanly into doing + review chunks and avoid monolithic un-splittable days; scheduling code will strictly enforce shifts, protected sleep, recovery, and overflow):\n- ${context.rotaContext}`
+      : '';
+
+    return `Task: Break down "${context.goalTitle}" (deadline: ${context.deadline}, horizon: ${horizon} days, dailyMinutes: ${context.dailyMinutes}) into high-signal phases that code maps across all active days:${factBlock}${answersBlock}${outlineBlock}${rotaBlock}
 ${modeRules}
 1) "quests": 5 to 8 ordered phases. Each phase has:
-   - "title": concise phase name (MAX 7 words, no "Day X:" prefix).
-   - "daily_actions": 3 to 5 essential, non-repetitive actions (MAX 10 words each).
+   - "title": concise phase name (MAX 6 words, no "Day X:" prefix).
+   - "daily_actions": 3 to 4 essential, non-repetitive actions (MAX 8 words each).
    - "minutes": 15-60 integer matching dailyMinutes.
    - "rank": "E"|"D"|"C"|"B"|"A" matching XP tiers (E=15m/+25XP, D=15-30m/+50XP, C=30-45m/+100XP, B=45-60m/+200XP, A=60m/+350XP).
    - "dayOffset": 0 to ${maxStepOffset}.
-2) "boss_milestone": 1 final boss quest at "rank":"S" (+600 XP), "title" (MAX 10 words), "minutes": 60, "dayOffset": ${bossOffset}.
-3) "systemNotice": cold [SYSTEM] notice.
+2) "boss_milestone": 1 final boss quest at "rank":"S" (+600 XP), "title" (MAX 8 words), "minutes": 60, "dayOffset": ${bossOffset}.
+3) "systemNotice": cold [SYSTEM] notice (1-2 short sentences, max 26 words).
 Compact Context: ${compactJson}`;
   }
   if (task === 'evaluation') {
     const computedChange = computeEodDifficultyChange(context);
-    return `Task: Issue an End-of-Day System Log as JSON: {"verdict":"[SYSTEM] ... (max 3 sentences)","weakest_point":"...","difficulty_change":${computedChange}}.
+    return `Task: Issue an End-of-Day System Log as JSON: {"verdict":"[SYSTEM] ... (max 2 short sentences, under 28 words)","weakest_point":"max 8 words","difficulty_change":${computedChange}}.
 Rules: Do all math from context; difficulty_change must be ${computedChange}. Cold, terse facts only. No emojis or praise.
 Compact Context: ${compactJson}`;
   }
@@ -1731,18 +1742,18 @@ Compact Context: ${compactJson}`;
       bestStreak: ws.bestStreak,
       weakestCategory: ws.weakestCategory,
     });
-    return `Task: Issue a Sunday Weekly Evaluation as JSON: {"assessment":"[SYSTEM] ... (3 sentences)","boss_quest":{"title":"Max 10 words","rank":"S"}}.
+    return `Task: Issue a Sunday Weekly Evaluation as JSON: {"assessment":"[SYSTEM] ... (max 2 short sentences, under 30 words)","boss_quest":{"title":"Max 8 words","rank":"S"}}.
 Weekly Numbers Only: ${weeklyNumbersOnly}
-Rules: Use only those numbers. Cold, terse [SYSTEM] assessment in 3 sentences, plus 1 S-rank boss quest targeting the weakest category. No emojis or praise.`;
+Rules: Use only those numbers. Cold, terse [SYSTEM] assessment in 2 short sentences, plus 1 S-rank boss quest targeting the weakest category. No emojis or praise.`;
   }
   if (task === 'monthly_evaluation') {
     const statsPayload = JSON.stringify({
       thisMonth: context.monthlyStats ?? null,
       lastMonth: context.lastMonthStats ?? null,
     });
-    return `Task: Issue a Monthly Status Window as JSON: {"assessment":"[SYSTEM] ... (max 5 sentences)","strongest_area":"...","weakest_area":"...","trend":"up|flat|down","next_month_focus":"1 sentence","boss_quest":{"title":"Max 10 words","rank":"S"}}.
+    return `Task: Issue a Monthly Status Window as JSON: {"assessment":"[SYSTEM] ... (max 3 short sentences, under 48 words)","strongest_area":"max 6 words","weakest_area":"max 6 words","trend":"up|flat|down","next_month_focus":"1 short sentence (max 14 words)","boss_quest":{"title":"Max 8 words","rank":"S"}}.
 Monthly Stats Comparison: ${statsPayload}
-Rules: Compare thisMonth vs lastMonth (if present). Cold, terse [SYSTEM] facts only, max 5 sentences for assessment, 1 sentence for next_month_focus, no emojis or praise.`;
+Rules: Compare thisMonth vs lastMonth (if present). Cold, terse [SYSTEM] facts only, max 3 short sentences for assessment, 1 crisp sentence for next_month_focus, no emojis or praise.`;
   }
   if (task === 'penalty_task') {
     const ranks = context.missedRanks && context.missedRanks.length > 0 ? context.missedRanks : ['D', 'D', 'C'];
@@ -1754,15 +1765,15 @@ Rules: Compare thisMonth vs lastMonth (if present). Cold, terse [SYSTEM] facts o
 Rules:
 - Physical OR focus-based task ONLY (e.g., brisk walk, bodyweight sets, mobility, focused reading/study/writing).
 - Scale effort and duration (${minMinutes}-${maxMinutes} minutes, strictly max 30) to missed ranks: ${ranks.join(', ')}.
-- Concise action (max 14 words, no emojis).
+- Concise action (max 10 words, no emojis).
 - SAFETY: NEVER suggest skipping sleep or food, fasting, dehydration, extreme exertion, self-harm, or anything dangerous.
 Compact Context: ${compactJson}`;
   }
   if (task === 'penalty') {
-    return `Task: Issue a terse System penalty directive based on the missed facts and recommend one existing pending or survival action.
+    return `Task: Issue a terse System penalty directive (1-2 short sentences, max 24 words) based on missed facts and point to one recovery action.
 Compact Context: ${compactJson}`;
   }
-  return `Task: Issue a terse daily System briefing and pick one pending quest title from todayQuests to execute first.
+  return `Task: Issue a crisp daily System briefing (1-2 short sentences, max 24 words) and pick one pending quest title from todayQuests to execute first.
 Compact Context: ${compactJson}`;
 }
 
@@ -2627,7 +2638,7 @@ export const BREAKDOWN_SCHEMA: SystemAISchema<BreakdownAIResponse> = {
     }
 
     return {
-      systemNotice: ensureSystemPrefix(noticeRaw, 4),
+      systemNotice: ensureSystemPrefix(noticeRaw, 2, 28),
       quests,
       boss_milestone: {
         title: bossTitle,
@@ -2676,8 +2687,8 @@ export const EVALUATION_SCHEMA: SystemAISchema<EvaluationAIResponse> = {
       rawChange === -1 ? -1 : rawChange === 1 ? 1 : 0;
 
     return {
-      verdict: ensureSystemPrefix(obj.verdict, 3),
-      weakest_point: stripEmojis(obj.weakest_point).slice(0, 180),
+      verdict: ensureSystemPrefix(obj.verdict, 2, 30),
+      weakest_point: enforceMaxWords(obj.weakest_point, 10),
       difficulty_change,
     };
   },
@@ -2715,7 +2726,7 @@ export const BRIEFING_SCHEMA: SystemAISchema<BriefingAIResponse> = {
     }
 
     return {
-      message: ensureSystemPrefix(obj.message, 4),
+      message: ensureSystemPrefix(obj.message, 2, 28),
       focusQuestTitle,
     };
   },
@@ -2746,7 +2757,10 @@ export const PENALTY_TASK_SCHEMA: SystemAISchema<PenaltyTaskAIResponse> = {
     if (!raw || typeof raw !== 'object') return null;
     const obj = raw as { task?: unknown; minutes?: unknown };
     if (typeof obj.task !== 'string' || !obj.task.trim()) return null;
-    const cleaned = stripEmojis(obj.task).replace(/^\[SYSTEM\]\s*/i, '').slice(0, 120).trim();
+    const cleaned = enforceMaxWords(
+      stripEmojis(obj.task).replace(/^\[SYSTEM\]\s*/i, ''),
+      10
+    );
     if (cleaned.length < 4 || UNSAFE_PENALTY_TASK_PATTERN.test(cleaned)) {
       return null;
     }
@@ -2805,7 +2819,7 @@ export const WEEKLY_EVALUATION_SCHEMA: SystemAISchema<WeeklyEvaluationAIResponse
     if (!bossTitle) return null;
 
     return {
-      assessment: ensureSystemPrefix(obj.assessment, 3),
+      assessment: ensureSystemPrefix(obj.assessment, 2, 32),
       boss_quest: {
         title: bossTitle,
         rank: 'S',
@@ -2893,11 +2907,11 @@ export const MONTHLY_EVALUATION_SCHEMA: SystemAISchema<MonthlyEvaluationAIRespon
     if (!bossTitle) return null;
 
     return {
-      assessment: ensureSystemPrefix(obj.assessment, 5),
-      strongest_area: stripEmojis(obj.strongest_area).slice(0, 100),
-      weakest_area: stripEmojis(obj.weakest_area).slice(0, 100),
+      assessment: ensureSystemPrefix(obj.assessment, 3, 50),
+      strongest_area: enforceMaxWords(obj.strongest_area, 7),
+      weakest_area: enforceMaxWords(obj.weakest_area, 7),
       trend,
-      next_month_focus: enforceMaxSentences(obj.next_month_focus, 1).slice(0, 220),
+      next_month_focus: enforceMaxWords(enforceMaxSentences(obj.next_month_focus, 1), 16),
       boss_quest: {
         title: bossTitle,
         rank: 'S',

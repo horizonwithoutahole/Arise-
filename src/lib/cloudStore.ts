@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   onSnapshot,
@@ -34,6 +35,21 @@ import {
   sanitizeRecentStatGains,
   SystemEvaluationRecord,
 } from './systemEngine';
+import {
+  DEFAULT_ROTA_SETTINGS,
+  isBuiltInShift,
+  normalizeRotaSettings,
+  PaintedShiftType,
+  RotaSettings,
+  SHIFT_ENTRY_ID_REGEX,
+} from './shiftRotaEngine';
+import {
+  HabitScheduleMode,
+  HabitShiftPolicy,
+  RecurringHabit,
+  roundUnitValue,
+  sanitizeHabitId,
+} from './habits';
 
 export interface NotificationPrefs {
   enabled: boolean;
@@ -491,6 +507,20 @@ export function subscribeUserData(
           targetDays: Number(d.targetDays ?? 14),
           completedSteps: Number(d.completedSteps ?? 0),
           totalSteps: Number(d.totalSteps ?? 1),
+          unitLabel:
+            typeof d.unitLabel === 'string' && d.unitLabel.trim()
+              ? d.unitLabel.trim().slice(0, 32)
+              : undefined,
+          targetUnits:
+            typeof d.targetUnits === 'number' && Number.isFinite(d.targetUnits) && d.targetUnits > 0
+              ? roundUnitValue(d.targetUnits)
+              : undefined,
+          completedUnits:
+            typeof d.completedUnits === 'number' && Number.isFinite(d.completedUnits) && d.completedUnits >= 0
+              ? roundUnitValue(d.completedUnits)
+              : undefined,
+          paused: Boolean(d.paused),
+          pausedAt: typeof d.pausedAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.pausedAt) ? d.pausedAt : undefined,
           createdAt: d.createdAt?.toDate?.()?.toISOString?.() ?? new Date().toISOString(),
         };
       });
@@ -508,6 +538,10 @@ export function subscribeUserData(
           id: docSnap.id,
           goalId: String(d.goalId ?? ''),
           questType: (d.questType ?? (d.goalId === 'side_quest' ? 'side' : 'main')) as QuestType,
+          habitId:
+            typeof d.habitId === 'string' && d.habitId.trim()
+              ? d.habitId.trim().slice(0, 128)
+              : undefined,
           title: String(d.title ?? ''),
           difficulty: (d.difficulty ?? 'D') as DailyTask['difficulty'],
           scheduledDate: String(d.scheduledDate ?? getLocalDateKey()),
@@ -521,6 +555,19 @@ export function subscribeUserData(
               : undefined,
           statXpAwarded:
             typeof d.statXpAwarded === 'number' ? Number(d.statXpAwarded) : undefined,
+          pinned: Boolean(d.pinned),
+          estimatedMinutes:
+            typeof d.estimatedMinutes === 'number' && d.estimatedMinutes > 0
+              ? Number(d.estimatedMinutes)
+              : undefined,
+          timeSlotLabel:
+            typeof d.timeSlotLabel === 'string' && d.timeSlotLabel.trim()
+              ? d.timeSlotLabel.trim().slice(0, 32)
+              : undefined,
+          placementReason:
+            typeof d.placementReason === 'string' && d.placementReason.trim()
+              ? d.placementReason.trim().slice(0, 160)
+              : undefined,
         };
       });
       callbacks.onTasks(list);
@@ -697,6 +744,9 @@ export async function createCloudGoalWithTasks(
     difficulty: DailyTask['difficulty'];
     dayOffset: number;
     primaryStat?: AttributeKey;
+    estimatedMinutes?: number;
+    timeSlotLabel?: string;
+    placementReason?: string;
   }>
 ) {
   const path = `users/${uid}/goals`;
@@ -706,7 +756,7 @@ export async function createCloudGoalWithTasks(
 
     // Commit goal FIRST so task create rule's exists(/users/{uid}/goals/{goalId}) passes
     const cappedSteps = steps.slice(0, 1000);
-    await setDoc(goalRef, {
+    const goalPayload: Record<string, unknown> = {
       id: goalId,
       ownerId: uid,
       title: goal.title.trim().slice(0, 120),
@@ -716,7 +766,19 @@ export async function createCloudGoalWithTasks(
       totalSteps: Math.max(1, cappedSteps.length),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (typeof goal.unitLabel === 'string' && goal.unitLabel.trim()) {
+      goalPayload.unitLabel = goal.unitLabel.trim().slice(0, 32);
+    }
+    if (typeof goal.targetUnits === 'number' && Number.isFinite(goal.targetUnits) && goal.targetUnits > 0) {
+      const safeTarget = Math.min(100000, Math.max(0.1, roundUnitValue(goal.targetUnits)));
+      goalPayload.targetUnits = safeTarget;
+      goalPayload.completedUnits = Math.min(
+        safeTarget,
+        Math.max(0, roundUnitValue(goal.completedUnits ?? 0))
+      );
+    }
+    await setDoc(goalRef, goalPayload);
 
     const baseDate = new Date();
     for (let i = 0; i < cappedSteps.length; i += 400) {
@@ -726,7 +788,7 @@ export async function createCloudGoalWithTasks(
         const taskId = makeId('task');
         const d = new Date(baseDate);
         d.setDate(baseDate.getDate() + Math.max(0, Math.min(365, s.dayOffset)));
-        batch.set(doc(db, 'users', uid, 'tasks', taskId), {
+        const taskDoc: Record<string, unknown> = {
           id: taskId,
           ownerId: uid,
           goalId,
@@ -745,7 +807,17 @@ export async function createCloudGoalWithTasks(
           statXpAwarded: 0,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (typeof s.estimatedMinutes === 'number' && s.estimatedMinutes > 0) {
+          taskDoc.estimatedMinutes = Math.min(720, Math.max(1, Math.round(s.estimatedMinutes)));
+        }
+        if (typeof s.timeSlotLabel === 'string' && s.timeSlotLabel.trim()) {
+          taskDoc.timeSlotLabel = s.timeSlotLabel.trim().slice(0, 32);
+        }
+        if (typeof s.placementReason === 'string' && s.placementReason.trim()) {
+          taskDoc.placementReason = s.placementReason.trim().slice(0, 160);
+        }
+        batch.set(doc(db, 'users', uid, 'tasks', taskId), taskDoc);
       }
       await batch.commit();
     }
@@ -876,6 +948,44 @@ export async function rescheduleCloudTasks(
   }
 }
 
+export async function rescheduleCloudTasksWithSlots(
+  uid: string,
+  updates: Array<{
+    taskId: string;
+    scheduledDate: string;
+    timeSlotLabel?: string;
+    placementReason?: string;
+    estimatedMinutes?: number;
+  }>
+) {
+  if (updates.length === 0) return;
+  const path = `users/${uid}/tasks`;
+  try {
+    for (let i = 0; i < updates.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const u of updates.slice(i, i + 400)) {
+        const payload: Record<string, unknown> = {
+          scheduledDate: u.scheduledDate,
+          updatedAt: serverTimestamp(),
+        };
+        if (typeof u.timeSlotLabel === 'string') {
+          payload.timeSlotLabel = u.timeSlotLabel.trim().slice(0, 32);
+        }
+        if (typeof u.placementReason === 'string') {
+          payload.placementReason = u.placementReason.trim().slice(0, 160);
+        }
+        if (typeof u.estimatedMinutes === 'number' && u.estimatedMinutes > 0) {
+          payload.estimatedMinutes = Math.min(720, Math.max(1, Math.round(u.estimatedMinutes)));
+        }
+        batch.update(doc(db, 'users', uid, 'tasks', u.taskId), payload);
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function updateCloudTaskDetails(
   uid: string,
   taskId: string,
@@ -883,6 +993,10 @@ export async function updateCloudTaskDetails(
     title?: string;
     difficulty?: DailyTask['difficulty'];
     scheduledDate?: string;
+    pinned?: boolean;
+    estimatedMinutes?: number;
+    timeSlotLabel?: string;
+    placementReason?: string;
   }
 ) {
   const path = `users/${uid}/tasks/${taskId}`;
@@ -898,6 +1012,18 @@ export async function updateCloudTaskDetails(
     }
     if (patch.scheduledDate) {
       payload.scheduledDate = patch.scheduledDate;
+    }
+    if (typeof patch.pinned === 'boolean') {
+      payload.pinned = patch.pinned;
+    }
+    if (typeof patch.estimatedMinutes === 'number' && patch.estimatedMinutes > 0) {
+      payload.estimatedMinutes = Math.min(720, Math.max(1, Math.round(patch.estimatedMinutes)));
+    }
+    if (typeof patch.timeSlotLabel === 'string') {
+      payload.timeSlotLabel = patch.timeSlotLabel.trim().slice(0, 32);
+    }
+    if (typeof patch.placementReason === 'string') {
+      payload.placementReason = patch.placementReason.trim().slice(0, 160);
     }
     await updateDoc(doc(db, 'users', uid, 'tasks', taskId), payload);
   } catch (error) {
@@ -1250,3 +1376,323 @@ export async function resetCloudUserProgress(
     handleFirestoreError(error, OperationType.WRITE, userPath);
   }
 }
+
+export function subscribeCloudRota(
+  uid: string,
+  callbacks: {
+    onRota: (entries: Record<string, PaintedShiftType>, settings: RotaSettings) => void;
+  }
+) {
+  const rotaPath = `users/${uid}/rota`;
+  return onSnapshot(
+    query(collection(db, 'users', uid, 'rota'), where('ownerId', '==', uid)),
+    (snap) => {
+      const mergedEntries: Record<string, PaintedShiftType> = {};
+      let settings: RotaSettings = normalizeRotaSettings(DEFAULT_ROTA_SETTINGS);
+      for (const docSnap of snap.docs) {
+        const d = docSnap.data();
+        if (docSnap.id === 'settings' && d.type === 'settings' && d.settings) {
+          settings = normalizeRotaSettings(d.settings);
+        } else if (d.type === 'month' && d.entries && typeof d.entries === 'object') {
+          for (const [dateKey, val] of Object.entries(d.entries as Record<string, unknown>)) {
+            if (
+              /^\d{4}-\d{2}-\d{2}$/.test(dateKey) &&
+              typeof val === 'string' &&
+              (isBuiltInShift(val) || SHIFT_ENTRY_ID_REGEX.test(val))
+            ) {
+              mergedEntries[dateKey] = val as PaintedShiftType;
+            }
+          }
+        }
+      }
+      callbacks.onRota(mergedEntries, settings);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, rotaPath)
+  );
+}
+
+export async function saveCloudRotaSettings(uid: string, settings: RotaSettings) {
+  const path = `users/${uid}/rota/settings`;
+  try {
+    const ref = doc(db, 'users', uid, 'rota', 'settings');
+    const existingSnap = await getDoc(ref);
+    const cleanSettings = normalizeRotaSettings(settings);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, {
+        settings: cleanSettings,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: 'settings',
+        ownerId: uid,
+        type: 'settings',
+        settings: cleanSettings,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveCloudRotaMonth(
+  uid: string,
+  monthKey: string,
+  entriesForMonth: Record<string, PaintedShiftType>
+) {
+  if (!/^\d{4}-\d{2}$/.test(monthKey)) return;
+  const path = `users/${uid}/rota/${monthKey}`;
+  try {
+    const cleanEntries: Record<string, PaintedShiftType> = {};
+    let count = 0;
+    for (const [k, v] of Object.entries(entriesForMonth)) {
+      if (
+        k.startsWith(`${monthKey}-`) &&
+        /^\d{4}-\d{2}-\d{2}$/.test(k) &&
+        typeof v === 'string' &&
+        (isBuiltInShift(v) || SHIFT_ENTRY_ID_REGEX.test(v))
+      ) {
+        cleanEntries[k] = v;
+        count++;
+        if (count >= 31) break;
+      }
+    }
+    const ref = doc(db, 'users', uid, 'rota', monthKey);
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, {
+        entries: cleanEntries,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: monthKey,
+        ownerId: uid,
+        type: 'month',
+        monthKey,
+        entries: cleanEntries,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function updateCloudGoalUnits(
+  uid: string,
+  goalId: string,
+  patch: {
+    unitLabel?: string;
+    targetUnits: number;
+    completedUnits: number;
+  }
+) {
+  const path = `users/${uid}/goals/${goalId}`;
+  try {
+    const safeTarget = Math.min(100000, Math.max(1, roundUnitValue(patch.targetUnits)));
+    const safeDone = Math.min(safeTarget, Math.max(0, roundUnitValue(patch.completedUnits)));
+    const payload: Record<string, unknown> = {
+      targetUnits: safeTarget,
+      completedUnits: safeDone,
+      updatedAt: serverTimestamp(),
+    };
+    if (typeof patch.unitLabel === 'string' && patch.unitLabel.trim()) {
+      payload.unitLabel = patch.unitLabel.trim().slice(0, 32);
+    }
+    await updateDoc(doc(db, 'users', uid, 'goals', goalId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function toggleCloudGoalPaused(
+  uid: string,
+  goalId: string,
+  paused: boolean,
+  todayKey: string
+) {
+  const path = `users/${uid}/goals/${goalId}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'goals', goalId), {
+      paused,
+      pausedAt: paused ? todayKey : null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeCloudHabits(
+  uid: string,
+  callbacks: {
+    onHabits: (habits: RecurringHabit[]) => void;
+  }
+) {
+  const habitsPath = `users/${uid}/habits`;
+  const validModes: HabitScheduleMode[] = ['daily', 'weekdays', 'custom'];
+  const validPolicies: HabitShiftPolicy[] = ['always', 'skip_call_24h', 'light_on_post_call'];
+  return onSnapshot(
+    query(collection(db, 'users', uid, 'habits'), where('ownerId', '==', uid)),
+    (snap) => {
+      const list: RecurringHabit[] = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          const mode = validModes.includes(d.scheduleMode as HabitScheduleMode)
+            ? (d.scheduleMode as HabitScheduleMode)
+            : 'daily';
+          const policy = validPolicies.includes(d.shiftPolicy as HabitShiftPolicy)
+            ? (d.shiftPolicy as HabitShiftPolicy)
+            : 'always';
+          const customDays = Array.isArray(d.customDays)
+            ? d.customDays
+                .map((n) => Number(n))
+                .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6)
+                .slice(0, 7)
+            : [];
+          return {
+            id: docSnap.id,
+            title: String(d.title ?? '').trim().slice(0, 120),
+            questType: (d.questType === 'main' ? 'main' : 'side') as QuestType,
+            goalId: String(d.goalId ?? 'side_quest'),
+            difficulty: (['E', 'D', 'C', 'B', 'A', 'S'].includes(String(d.difficulty))
+              ? d.difficulty
+              : 'D') as DailyTask['difficulty'],
+            primaryStat:
+              d.primaryStat && ATTRIBUTE_KEYS.includes(d.primaryStat as AttributeKey)
+                ? (d.primaryStat as AttributeKey)
+                : undefined,
+            estimatedMinutes:
+              typeof d.estimatedMinutes === 'number' && d.estimatedMinutes > 0
+                ? Math.min(720, Math.round(d.estimatedMinutes))
+                : undefined,
+            scheduleMode: mode,
+            customDays,
+            shiftPolicy: policy,
+            paused: Boolean(d.paused),
+            createdAt: d.createdAt?.toDate?.()?.toISOString?.() ?? new Date().toISOString(),
+          };
+        })
+        .filter((h) => h.title.length > 0);
+      callbacks.onHabits(list);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, habitsPath)
+  );
+}
+
+export async function saveCloudHabit(uid: string, habit: RecurringHabit) {
+  const habitId = sanitizeHabitId(habit.id);
+  const path = `users/${uid}/habits/${habitId}`;
+  try {
+    const ref = doc(db, 'users', uid, 'habits', habitId);
+    const existingSnap = await getDoc(ref);
+    const cleanDays = Array.from(
+      new Set(
+        (habit.customDays ?? []).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6)
+      )
+    ).slice(0, 7);
+
+    const baseFields: Record<string, unknown> = {
+      title: habit.title.trim().slice(0, 120),
+      questType: habit.questType === 'main' && habit.goalId !== 'side_quest' ? 'main' : 'side',
+      goalId:
+        habit.questType === 'main' && habit.goalId !== 'side_quest'
+          ? sanitizeId(habit.goalId)
+          : 'side_quest',
+      difficulty: habit.difficulty,
+      scheduleMode: habit.scheduleMode,
+      customDays: cleanDays,
+      shiftPolicy: habit.shiftPolicy,
+      paused: Boolean(habit.paused),
+      updatedAt: serverTimestamp(),
+    };
+
+    if (existingSnap.exists()) {
+      baseFields.primaryStat =
+        habit.primaryStat && ATTRIBUTE_KEYS.includes(habit.primaryStat)
+          ? habit.primaryStat
+          : deleteField();
+      baseFields.estimatedMinutes =
+        typeof habit.estimatedMinutes === 'number' && habit.estimatedMinutes > 0
+          ? Math.min(720, Math.max(1, Math.round(habit.estimatedMinutes)))
+          : deleteField();
+      await updateDoc(ref, baseFields);
+    } else {
+      const createDoc: Record<string, unknown> = {
+        ...baseFields,
+        id: habitId,
+        ownerId: uid,
+        createdAt: serverTimestamp(),
+      };
+      if (habit.primaryStat && ATTRIBUTE_KEYS.includes(habit.primaryStat)) {
+        createDoc.primaryStat = habit.primaryStat;
+      }
+      if (typeof habit.estimatedMinutes === 'number' && habit.estimatedMinutes > 0) {
+        createDoc.estimatedMinutes = Math.min(720, Math.max(1, Math.round(habit.estimatedMinutes)));
+      }
+      await setDoc(ref, createDoc);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteCloudHabit(uid: string, habitId: string) {
+  const cleanId = sanitizeHabitId(habitId);
+  const path = `users/${uid}/habits/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'habits', cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function ensureCloudHabitTask(uid: string, task: DailyTask): Promise<boolean> {
+  const cleanId = sanitizeId(task.id);
+  const path = `users/${uid}/tasks/${cleanId}`;
+  try {
+    const ref = doc(db, 'users', uid, 'tasks', cleanId);
+    const snap = await getDoc(ref);
+    if (snap.exists()) return false;
+
+    const qType: QuestType = task.questType === 'main' && task.goalId !== 'side_quest' ? 'main' : 'side';
+    const docData: Record<string, unknown> = {
+      id: cleanId,
+      ownerId: uid,
+      goalId: qType === 'main' ? sanitizeId(task.goalId) : 'side_quest',
+      questType: qType,
+      title: task.title.trim().slice(0, 160),
+      difficulty: task.difficulty,
+      scheduledDate: task.scheduledDate,
+      completed: false,
+      isRecoveryQuest: false,
+      xpAwarded: 0,
+      rewardPointsAwarded: 0,
+      primaryStat:
+        task.primaryStat && ATTRIBUTE_KEYS.includes(task.primaryStat)
+          ? task.primaryStat
+          : inferPrimaryStat(task.title, qType === 'side' ? 'Side Quest' : undefined, qType),
+      statXpAwarded: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (task.habitId) {
+      docData.habitId = sanitizeHabitId(task.habitId);
+    }
+    if (typeof task.estimatedMinutes === 'number' && task.estimatedMinutes > 0) {
+      docData.estimatedMinutes = Math.min(720, Math.max(1, Math.round(task.estimatedMinutes)));
+    }
+    if (typeof task.placementReason === 'string' && task.placementReason.trim()) {
+      docData.placementReason = task.placementReason.trim().slice(0, 160);
+    }
+    await setDoc(ref, docData);
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+

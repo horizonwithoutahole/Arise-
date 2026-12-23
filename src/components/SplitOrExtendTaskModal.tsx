@@ -16,6 +16,7 @@ import {
   getSuggestedSplitDifficulty,
   SplitTaskSessionDraft,
 } from '../lib/goalRescheduleUtils';
+import { AnimatedModalShell, IconActionButton, TactileButton } from './MotionPrimitives';
 
 interface SplitOrExtendTaskModalProps {
   task: DailyTask | null;
@@ -74,19 +75,18 @@ export const SplitOrExtendTaskModal: React.FC<SplitOrExtendTaskModalProps> = ({
     });
   }, [task, parts, scheduleMode, sessionDifficulty, todayKey]);
 
-  if (!task) return null;
-
-  const currentRankCfg = DIFFICULTY_TABLE[task.difficulty];
+  const currentRankCfg = task ? DIFFICULTY_TABLE[task.difficulty] : null;
   const extendPreview = calculateTaskReward(extendDifficulty, currentStreak, isPenaltyActive);
   const extendStatXp = getStatXpForDifficulty(extendDifficulty);
 
   const handlePartsChange = (nextParts: number) => {
+    if (!task) return;
     setParts(nextParts);
     setSessionDifficulty(getSuggestedSplitDifficulty(task.difficulty, nextParts));
   };
 
   const handleConfirmSplit = async () => {
-    if (sessionPreview.length < 2) return;
+    if (!task || sessionPreview.length < 2) return;
     setSaving(true);
     try {
       await onSplitTask(task, sessionPreview);
@@ -97,6 +97,7 @@ export const SplitOrExtendTaskModal: React.FC<SplitOrExtendTaskModalProps> = ({
   };
 
   const handleConfirmExtend = async () => {
+    if (!task) return;
     setSaving(true);
     try {
       const nextTitle = customTitle.trim() || task.title;
@@ -111,8 +112,15 @@ export const SplitOrExtendTaskModal: React.FC<SplitOrExtendTaskModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-end md:items-center justify-center bg-black/75 backdrop-blur-sm p-0 md:p-4">
-      <div className="w-full max-w-lg max-h-[92dvh] overflow-y-auto overscroll-contain system-panel-active rounded-t-3xl md:rounded-2xl p-5 sm:p-6 pb-safe-sheet space-y-5">
+    <AnimatedModalShell
+      open={Boolean(task)}
+      onClose={onClose}
+      maxWidthClass="max-w-lg"
+      zIndexClass="z-[60]"
+      ariaLabel="Adjust Quest Sessions"
+    >
+      {task && currentRankCfg && (
+      <div className="w-full max-h-[92dvh] overflow-y-auto overscroll-contain system-panel-active rounded-t-3xl md:rounded-2xl p-5 sm:p-6 pb-safe-sheet space-y-5">
         <div className="md:hidden w-10 h-1 rounded-full bg-slate-700/80 mx-auto -mt-1.5 mb-1" aria-hidden="true" />
 
         {/* Header */}
@@ -125,14 +133,14 @@ export const SplitOrExtendTaskModal: React.FC<SplitOrExtendTaskModalProps> = ({
               {task.title} · {task.difficulty}-Rank ({currentRankCfg.estimatedMinutes})
             </p>
           </div>
-          <button
-            type="button"
+          <IconActionButton
+            kick="spin"
             onClick={onClose}
             aria-label="Close session adjustment"
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-100 shrink-0 cursor-pointer"
+            className="min-w-[44px] min-h-[44px] rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800/50 shrink-0"
           >
             <X className="w-5 h-5" />
-          </button>
+          </IconActionButton>
         </div>
 
         {/* Mode Switch */}
@@ -271,21 +279,20 @@ export const SplitOrExtendTaskModal: React.FC<SplitOrExtendTaskModalProps> = ({
             </div>
 
             <div className="flex items-center justify-end gap-2.5 pt-1">
-              <button
-                type="button"
+              <TactileButton
                 onClick={onClose}
                 className="min-h-[44px] px-4 rounded-xl border border-slate-700 text-slate-300 text-sm font-medium hover:bg-slate-800/60 cursor-pointer"
               >
                 Cancel
-              </button>
-              <button
-                type="button"
+              </TactileButton>
+              <TactileButton
+                lift
                 disabled={saving}
                 onClick={handleConfirmSplit}
                 className="min-h-[44px] px-5 rounded-xl system-btn-primary text-sm font-semibold disabled:opacity-60 cursor-pointer"
               >
                 {saving ? 'Splitting...' : `Split into ${parts} Sessions`}
-              </button>
+              </TactileButton>
             </div>
           </div>
         ) : (
@@ -347,25 +354,25 @@ export const SplitOrExtendTaskModal: React.FC<SplitOrExtendTaskModalProps> = ({
             </div>
 
             <div className="flex items-center justify-end gap-2.5 pt-1">
-              <button
-                type="button"
+              <TactileButton
                 onClick={onClose}
                 className="min-h-[44px] px-4 rounded-xl border border-slate-700 text-slate-300 text-sm font-medium hover:bg-slate-800/60 cursor-pointer"
               >
                 Cancel
-              </button>
-              <button
-                type="button"
+              </TactileButton>
+              <TactileButton
+                lift
                 disabled={saving}
                 onClick={handleConfirmExtend}
                 className="min-h-[44px] px-5 rounded-xl system-btn-primary text-sm font-semibold disabled:opacity-60 cursor-pointer"
               >
                 {saving ? 'Updating...' : 'Save Time Allocation'}
-              </button>
+              </TactileButton>
             </div>
           </div>
         )}
       </div>
-    </div>
+      )}
+    </AnimatedModalShell>
   );
 };

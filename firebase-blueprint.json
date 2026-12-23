@@ -70,6 +70,11 @@
         "targetDays": { "type": "number" },
         "completedSteps": { "type": "number" },
         "totalSteps": { "type": "number" },
+        "unitLabel": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "targetUnits": { "type": "number" },
+        "completedUnits": { "type": "number" },
+        "paused": { "type": "boolean" },
+        "pausedAt": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -94,6 +99,7 @@
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "goalId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "questType": { "type": "string", "enum": ["main", "side"] },
+        "habitId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "title": { "type": "string", "minLength": 1, "maxLength": 160 },
         "difficulty": { "type": "string", "enum": ["E", "D", "C", "B", "A", "S"] },
         "scheduledDate": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
@@ -103,6 +109,10 @@
         "rewardPointsAwarded": { "type": "number" },
         "primaryStat": { "type": "string", "enum": ["STR", "AGI", "VIT", "INT", "PER"] },
         "statXpAwarded": { "type": "number" },
+        "pinned": { "type": "boolean" },
+        "estimatedMinutes": { "type": "number" },
+        "timeSlotLabel": { "type": "string", "maxLength": 32 },
+        "placementReason": { "type": "string", "maxLength": 160 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -214,6 +224,71 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ShiftRotaDoc": {
+      "title": "ShiftRotaDoc",
+      "description": "Monthly shift rota entries (YYYY-MM doc, up to 31 safe shift IDs) or editable shift times, built-in shift overrides, up to 13 custom shifts, and protected sleep/recovery buffers (settings doc).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["settings", "month"] },
+        "monthKey": { "type": "string", "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "entries": { "type": "object", "description": "Sparse YYYY-MM-DD -> shiftId (built-in or c_* custom shift ID, max 31 keys)." },
+        "settings": {
+          "type": "object",
+          "description": "RotaSettings with templates (max 7 built-ins), optional shiftOverrides (max 7), optional customShifts (max 13, total <= 20), sleep/recovery buffers.",
+          "properties": {
+            "templates": { "type": "object" },
+            "shiftOverrides": { "type": "object" },
+            "customShifts": { "type": "object" },
+            "sleepStart": { "type": "string", "maxLength": 5, "pattern": "^\\d{2}:\\d{2}$" },
+            "sleepEnd": { "type": "string", "maxLength": 5, "pattern": "^\\d{2}:\\d{2}$" },
+            "commuteBufferMinutes": { "type": "number" },
+            "postCallRecoveryHours": { "type": "number" },
+            "unknownDayMaxMinutes": { "type": "number" },
+            "lightReviewMaxMinutes": { "type": "number" }
+          }
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "type", "createdAt", "updatedAt"]
+    },
+    "RecurringHabit": {
+      "title": "RecurringHabit",
+      "description": "Recurring daily/weekday/custom habit template with optional shift-aware rules.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "questType": { "type": "string", "enum": ["main", "side"] },
+        "goalId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "difficulty": { "type": "string", "enum": ["E", "D", "C", "B", "A", "S"] },
+        "primaryStat": { "type": "string", "enum": ["STR", "AGI", "VIT", "INT", "PER"] },
+        "estimatedMinutes": { "type": "number" },
+        "scheduleMode": { "type": "string", "enum": ["daily", "weekdays", "custom"] },
+        "customDays": { "type": "array" },
+        "shiftPolicy": { "type": "string", "enum": ["always", "skip_call_24h", "light_on_post_call"] },
+        "paused": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "questType",
+        "goalId",
+        "difficulty",
+        "scheduleMode",
+        "customDays",
+        "shiftPolicy",
+        "paused",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -236,6 +311,14 @@
     "/users/{userId}/evaluations/{evaluationId}": {
       "schema": { "$ref": "#/entities/SystemEvaluation" },
       "description": "Weekly and Monthly System evaluations and stats history under userId."
+    },
+    "/users/{userId}/rota/{rotaId}": {
+      "schema": { "$ref": "#/entities/ShiftRotaDoc" },
+      "description": "Private monthly shift rota entries and shift/sleep settings owned by userId."
+    },
+    "/users/{userId}/habits/{habitId}": {
+      "schema": { "$ref": "#/entities/RecurringHabit" },
+      "description": "Private recurring daily quest and habit templates owned by userId."
     },
     "/hunterCards/{cardId}": {
       "schema": { "$ref": "#/entities/HunterCard" },

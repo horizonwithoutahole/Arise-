@@ -71,7 +71,7 @@ export function getPlatformNotificationStatus(): PlatformNotificationStatus {
   };
 }
 
-export const SYSTEM_NOTIFY_AUDIO_ASSET = '/system_notify.mp3';
+export const SYSTEM_NOTIFY_AUDIO_ASSET = '/assets/aistudio/public_glitch-screen_d54d6d6f.mp3';
 export const SYSTEM_SOUND_STORAGE_KEY = 'arise_system_sound_v2';
 
 export function isSystemSoundEnabled(): boolean {

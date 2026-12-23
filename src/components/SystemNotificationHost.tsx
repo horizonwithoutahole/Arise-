@@ -321,10 +321,10 @@ export const SystemNotificationHost: React.FC = () => {
     }
 
     setTypedLength(0);
-    const stepChars = fullLen > 120 ? 3 : fullLen > 60 ? 2 : 1;
+    const stepChars = fullLen > 110 ? 4 : fullLen > 50 ? 3 : 2;
     const intervalMs = Math.max(
-      10,
-      Math.min(22, Math.floor(950 / Math.max(1, fullLen / stepChars)))
+      8,
+      Math.min(18, Math.floor(550 / Math.max(1, fullLen / stepChars)))
     );
     const timer = window.setInterval(() => {
       setTypedLength((prev) => {
@@ -650,9 +650,9 @@ export const SystemNotificationHost: React.FC = () => {
           </svg>
 
           {/* Foreground Content */}
-          <div className="relative z-10 px-6 py-6 sm:px-7 sm:py-7 space-y-4">
+          <div className="relative z-10 px-5 py-4 sm:px-6 sm:py-5 space-y-3">
             {/* Header Strip: Small Icon + Spaced Uppercase Monospace "NOTIFICATION" */}
-            <div className="flex items-center justify-between gap-3 border-b border-white/15 pb-3">
+            <div className="flex items-center justify-between gap-3 border-b border-white/15 pb-2.5">
               <div className="flex items-center gap-2.5">
                 {theme.isDanger ? (
                   <svg
@@ -713,17 +713,17 @@ export const SystemNotificationHost: React.FC = () => {
             </div>
 
             {/* Main Window Title + Typed Sans-Serif Body */}
-            <div className="space-y-2.5 text-center sm:text-left">
+            <div className="space-y-1.5 text-center sm:text-left">
               <h2
                 style={{ textShadow: theme.textGlow }}
-                className="font-mono text-base sm:text-lg font-bold tracking-wide text-white uppercase"
+                className="font-mono text-[15px] sm:text-base font-bold tracking-wide text-white uppercase"
               >
                 {active.title}
               </h2>
 
               <p
                 style={{ textShadow: theme.textGlow }}
-                className="font-sans text-sm sm:text-[15px] text-slate-100/95 leading-relaxed min-h-[2.75rem]"
+                className="font-sans text-[13.5px] sm:text-sm text-slate-100/95 leading-snug min-h-[1.9rem] max-w-[60ch]"
               >
                 {visibleBody}
                 {isTyping && !reducedMotion && (

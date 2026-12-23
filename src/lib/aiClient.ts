@@ -523,6 +523,7 @@ export async function callClientGoalBreakdown(params: {
   planProvenance?: PlanProvenance;
   alreadyCompleted?: number;
   studyDaysPerWeek?: number;
+  rotaContext?: string;
   uid?: string | null;
 }): Promise<BreakdownResultPayload> {
   const res = await fetch('/api/goals/breakdown', {
@@ -556,6 +557,7 @@ export async function callClientGoalBreakdown(params: {
       ...(typeof params.studyDaysPerWeek === 'number'
         ? { studyDaysPerWeek: params.studyDaysPerWeek }
         : {}),
+      ...(params.rotaContext ? { rotaContext: params.rotaContext } : {}),
     }),
   });
 

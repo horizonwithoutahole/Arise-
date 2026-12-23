@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { useAutoAnimate } from '@formkit/auto-animate/react';
 import { Coins, Plus, Shield, Trash2 } from 'lucide-react';
 import { RewardItem } from '../lib/systemEngine';
+import { IconActionButton, TactileButton } from './MotionPrimitives';
 
 interface RewardShopViewProps {
   rewardPoints: number;
@@ -26,6 +29,7 @@ export const RewardShopView: React.FC<RewardShopViewProps> = ({
   const [category, setCategory] = useState<RewardItem['category']>('Leisure');
   const [submitting, setSubmitting] = useState(false);
   const [redeemedBanner, setRedeemedBanner] = useState<string | null>(null);
+  const [rewardsGridRef] = useAutoAnimate<HTMLDivElement>({ duration: 190 });
 
   const handleRedeem = async (reward: RewardItem) => {
     await onRedeem(reward);
@@ -73,23 +77,22 @@ export const RewardShopView: React.FC<RewardShopViewProps> = ({
             </span>
           </div>
 
-          <button
-            type="button"
+          <TactileButton
             onClick={() => setShowAddForm((v) => !v)}
-            className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl border border-sky-400/30 bg-sky-500/10 text-sky-300 text-sm font-medium hover:bg-sky-500/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl border border-sky-400/30 bg-sky-500/10 text-sky-300 text-sm font-medium hover:bg-sky-500/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            <span>Add Custom Reward</span>
-          </button>
+            <span>Add Reward</span>
+          </TactileButton>
         </div>
       </div>
 
       {streakShields > 0 && (
         <div className="system-panel rounded-xl px-4 py-3 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 text-sm text-slate-200">
+          <div className="flex items-center gap-3 text-sm text-[#e6edf3]">
             <Shield className="w-4 h-4 text-sky-400 shrink-0" />
             <span>
-              Active Streak Shields ready to absorb missed-day penalties automatically.
+              Streak Shields automatically absorb missed-day penalties.
             </span>
           </div>
           <span className="font-mono text-sm font-semibold text-sky-300 tabular-nums shrink-0">
@@ -98,20 +101,38 @@ export const RewardShopView: React.FC<RewardShopViewProps> = ({
         </div>
       )}
 
-      {redeemedBanner && (
-        <div className="rounded-xl border border-sky-400/40 bg-sky-950/60 px-4 py-3 text-sm text-sky-100">
-          {redeemedBanner}
-        </div>
-      )}
+      <AnimatePresence initial={false}>
+        {redeemedBanner && (
+          <motion.div
+            key="redeemed-banner"
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16 }}
+            className="rounded-xl border border-sky-400/40 bg-sky-950/60 px-4 py-3 text-sm text-sky-100"
+          >
+            {redeemedBanner}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      {showAddForm && (
-        <form onSubmit={handleCreate} className="system-panel-active rounded-2xl p-5 space-y-4">
-          <h3 className="text-base font-semibold text-slate-100">New Leisure Reward</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="sm:col-span-2 space-y-1.5">
-              <label htmlFor="reward-title" className="block text-xs font-medium text-slate-300">
-                Reward Title
-              </label>
+      <AnimatePresence initial={false}>
+        {showAddForm && (
+          <motion.form
+            key="add-reward-form"
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            onSubmit={handleCreate}
+            className="system-panel-active rounded-2xl p-5 space-y-4"
+          >
+            <h3 className="text-base font-semibold text-[#e6edf3]">New Leisure Reward</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="sm:col-span-2 space-y-1.5">
+                <label htmlFor="reward-title" className="block text-xs font-medium text-slate-300">
+                  Reward Title
+                </label>
               <input
                 id="reward-title"
                 type="text"
@@ -175,23 +196,24 @@ export const RewardShopView: React.FC<RewardShopViewProps> = ({
           </div>
 
           <div className="flex justify-end gap-3">
-            <button
-              type="button"
+            <TactileButton
               onClick={() => setShowAddForm(false)}
-              className="min-h-[44px] px-4 py-2 text-sm text-slate-300 hover:text-slate-100 cursor-pointer"
+              className="min-h-[42px] px-4 py-2 text-sm text-slate-300 hover:text-slate-100 cursor-pointer"
             >
               Cancel
-            </button>
-            <button
+            </TactileButton>
+            <TactileButton
+              lift
               type="submit"
               disabled={submitting}
-              className="min-h-[44px] px-5 py-2 rounded-xl bg-sky-500 text-slate-950 font-semibold text-sm hover:bg-sky-400 transition-colors cursor-pointer"
+              className="min-h-[42px] px-5 py-2 rounded-xl system-btn-primary font-semibold text-sm transition-colors cursor-pointer disabled:opacity-50"
             >
               Save Reward
-            </button>
+            </TactileButton>
           </div>
-        </form>
-      )}
+          </motion.form>
+        )}
+      </AnimatePresence>
 
       {rewards.length === 0 ? (
         <div className="system-panel rounded-2xl p-8 text-center space-y-3">
@@ -200,27 +222,27 @@ export const RewardShopView: React.FC<RewardShopViewProps> = ({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div ref={rewardsGridRef} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {rewards.map((reward) => {
             const canAfford = rewardPoints >= reward.cost;
             return (
               <div
                 key={reward.id}
-                className="system-panel rounded-2xl p-5 flex flex-col justify-between gap-4"
+                className="command-card rounded-2xl p-5 flex flex-col justify-between gap-4 transition-colors"
               >
                 <div className="space-y-2">
                   <div className="flex items-start justify-between gap-3">
-                    <h3 className="text-base font-semibold text-slate-100 leading-snug">
+                    <h3 className="text-base font-semibold text-[#e6edf3] leading-snug">
                       {reward.title}
                     </h3>
-                    <button
-                      type="button"
+                    <IconActionButton
+                      kick="tilt"
                       onClick={() => onDeleteReward(reward.id)}
                       aria-label={`Delete ${reward.title}`}
-                      className="min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded-lg text-slate-500 hover:text-rose-400 transition-colors cursor-pointer shrink-0"
+                      className="min-w-[38px] min-h-[38px] rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 shrink-0"
                     >
                       <Trash2 className="w-4 h-4" />
-                    </button>
+                    </IconActionButton>
                   </div>
                   <p className="text-xs text-slate-400">
                     <span>{reward.category}</span>
@@ -234,18 +256,18 @@ export const RewardShopView: React.FC<RewardShopViewProps> = ({
                   <span className="font-mono text-sm font-semibold text-purple-300 tabular-nums">
                     {reward.cost} pts
                   </span>
-                  <button
-                    type="button"
+                  <TactileButton
+                    lift={canAfford}
                     aria-disabled={!canAfford}
                     onClick={() => handleRedeem(reward)}
-                    className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                       canAfford
                         ? 'system-btn-primary'
                         : 'bg-slate-800/80 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
                     }`}
                   >
                     {canAfford ? 'Redeem' : `Need ${reward.cost - rewardPoints} more`}
-                  </button>
+                  </TactileButton>
                 </div>
               </div>
             );

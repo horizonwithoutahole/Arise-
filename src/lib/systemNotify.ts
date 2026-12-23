@@ -82,35 +82,52 @@ function defaultRequiresTap(input: SystemNotifyInput): boolean {
   );
 }
 
+function compactNotificationBody(raw: string, maxChars = 190): string {
+  const cleaned = raw.replace(/\s+/g, ' ').trim();
+  if (cleaned.length <= maxChars) return cleaned;
+  const sentences = cleaned.split(/(?<=[.!?])\s+/).filter(Boolean);
+  if (sentences.length > 1) {
+    let acc = '';
+    for (const s of sentences) {
+      const candidate = acc ? `${acc} ${s}` : s;
+      if (candidate.length <= maxChars) acc = candidate;
+      else break;
+    }
+    if (acc.length >= 40) return acc;
+  }
+  const sliced = cleaned.slice(0, maxChars).replace(/\s+\S*$/, '').replace(/[,;:\-–—]+$/, '');
+  return `${sliced}…`;
+}
+
 function defaultDurationMs(input: SystemNotifyInput): number {
   if (typeof input.duration === 'number' && input.duration > 0) {
     return input.duration;
   }
 
-  let baseMs = 5500;
+  let baseMs = 4200;
   switch (input.type) {
     case 'quest_complete':
-      baseMs = 6000;
+      baseMs = 3800;
       break;
     case 'quest_fail':
     case 'warning':
-      baseMs = 6500;
+      baseMs = 4800;
       break;
     case 'title_badge':
-      baseMs = 7000;
+      baseMs = 5000;
       break;
     case 'ai_message':
-      baseMs = 8000;
+      baseMs = 5600;
       break;
     case 'info':
     default:
-      baseMs = 5500;
+      baseMs = 4000;
       break;
   }
 
   const trimmedLen = input.body.trim().length;
-  const readingBonusMs = Math.min(3500, Math.max(0, (trimmedLen - 65) * 32));
-  const statsBonusMs = input.stats ? 500 : 0;
+  const readingBonusMs = Math.min(2000, Math.max(0, (trimmedLen - 55) * 22));
+  const statsBonusMs = input.stats ? 350 : 0;
 
   return baseMs + readingBonusMs + statsBonusMs;
 }
@@ -187,13 +204,19 @@ export function preloadSystemWindowAsset(): Promise<boolean> {
 export function notify(input: SystemNotifyInput): string {
   const seq = ++seqCounter;
   const id = `sys_notif_${Date.now().toString(36)}_${seq}`;
-  const item: SystemNotificationItem = {
+  const maxLen = input.type === 'penalty' || (input.actions && input.actions.length > 0) ? 210 : 185;
+  const compactBody = compactNotificationBody(input.body, maxLen);
+  const normalizedInput: SystemNotifyInput = {
     ...input,
+    body: compactBody,
+  };
+  const item: SystemNotificationItem = {
+    ...normalizedInput,
     id,
     seq,
-    priority: PRIORITY_MAP[input.type] ?? 50,
-    requiresTap: defaultRequiresTap(input),
-    durationMs: defaultDurationMs(input),
+    priority: PRIORITY_MAP[normalizedInput.type] ?? 50,
+    requiresTap: defaultRequiresTap(normalizedInput),
+    durationMs: defaultDurationMs(normalizedInput),
   };
 
   pendingQueue.push(item);

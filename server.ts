@@ -484,6 +484,7 @@ async function startServer() {
         planProvenance,
         alreadyCompleted,
         studyDaysPerWeek,
+        rotaContext,
       } = req.body ?? {};
 
       const cleanTitle = typeof goalTitle === 'string' ? goalTitle.trim() : '';
@@ -524,6 +525,7 @@ async function startServer() {
         ...(validProvenance ? { planProvenance: validProvenance } : {}),
         ...(typeof alreadyCompleted === 'number' ? { alreadyCompleted } : {}),
         ...(typeof studyDaysPerWeek === 'number' ? { studyDaysPerWeek } : {}),
+        ...(typeof rotaContext === 'string' && rotaContext.trim() ? { rotaContext } : {}),
       });
 
       const userKey = resolveUserKey(req);

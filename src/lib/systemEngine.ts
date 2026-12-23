@@ -102,6 +102,7 @@ export interface DailyTask {
   id: string;
   goalId: string;
   questType?: QuestType;
+  habitId?: string;
   title: string;
   difficulty: TaskDifficulty;
   scheduledDate: string; // YYYY-MM-DD
@@ -112,6 +113,10 @@ export interface DailyTask {
   rewardPointsAwarded?: number;
   primaryStat?: AttributeKey;
   statXpAwarded?: number;
+  pinned?: boolean;
+  estimatedMinutes?: number;
+  timeSlotLabel?: string;
+  placementReason?: string;
 }
 
 export interface Goal {
@@ -121,6 +126,11 @@ export interface Goal {
   targetDays: number;
   completedSteps: number;
   totalSteps: number;
+  unitLabel?: string;
+  targetUnits?: number;
+  completedUnits?: number;
+  paused?: boolean;
+  pausedAt?: string;
   createdAt: string;
   completedAt?: string;
 }
@@ -791,10 +801,12 @@ export function evaluateDailyRollover(
     };
   }
 
+  const pausedGoalIds = new Set(goals.filter((g) => g.paused).map((g) => g.id));
   const overdueIncomplete = tasks.filter(
     (t) =>
       !t.completed &&
       !t.isRecoveryQuest &&
+      !pausedGoalIds.has(t.goalId) &&
       t.scheduledDate < todayKey &&
       t.scheduledDate >= profile.lastRolloverDate
   );

@@ -1,4 +1,5 @@
 import React from 'react';
+import { motion } from 'motion/react';
 import {
   Brain,
   Eye,
@@ -20,6 +21,7 @@ import {
   STAT_XP_BY_DIFFICULTY,
   STAT_XP_PER_LEVEL,
 } from '../lib/systemEngine';
+import { AnimatedModalShell, IconActionButton } from './MotionPrimitives';
 
 export function getAttributeIcon(key: AttributeKey, className = 'w-4 h-4') {
   switch (key) {
@@ -47,24 +49,18 @@ export const StatGainBreakdownModal: React.FC<StatGainBreakdownModalProps> = ({
   profile,
   onClose,
 }) => {
-  if (!open) return null;
-
   const attrs = normalizeAttributes(profile.attributes);
   const totalAttrLv = getTotalAttributeLevel(attrs);
   const recentGains = sanitizeRecentStatGains(profile.recentStatGains);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="stat-breakdown-title"
-      onClick={onClose}
+    <AnimatedModalShell
+      open={open}
+      onClose={onClose}
+      maxWidthClass="sm:max-w-lg"
+      ariaLabel="Attribute Breakdown"
     >
-      <div
-        className="w-full sm:max-w-lg max-h-[88dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-sky-400/35 bg-[#0e1424] shadow-[0_0_50px_-14px_rgba(56,189,248,0.45)] pb-safe-sheet"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="w-full max-h-[88dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-sky-400/35 bg-[#0e1424] shadow-[0_0_50px_-14px_rgba(56,189,248,0.45)] pb-safe-sheet">
         <div className="sticky top-0 z-10 flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-800/90 bg-[#0e1424]/95 backdrop-blur-md">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-400/35 flex items-center justify-center text-sky-300 shrink-0">
@@ -82,14 +78,14 @@ export const StatGainBreakdownModal: React.FC<StatGainBreakdownModalProps> = ({
               </p>
             </div>
           </div>
-          <button
-            type="button"
+          <IconActionButton
+            kick="spin"
             onClick={onClose}
             aria-label="Close breakdown"
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 transition-colors shrink-0 cursor-pointer"
+            className="min-w-[44px] min-h-[44px] rounded-xl text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 shrink-0"
           >
             <X className="w-5 h-5" />
-          </button>
+          </IconActionButton>
         </div>
 
         <div className="p-5 space-y-5">
@@ -123,9 +119,12 @@ export const StatGainBreakdownModal: React.FC<StatGainBreakdownModalProps> = ({
                       </div>
                     </div>
                     <div className="h-1.5 w-full rounded-full bg-slate-900/90 overflow-hidden">
-                      <div
-                        className="h-full rounded-full transition-all duration-300"
-                        style={{ width: `${pct}%`, background: def.barStyle }}
+                      <motion.div
+                        initial={{ width: 0 }}
+                        animate={{ width: `${pct}%` }}
+                        transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+                        className="h-full rounded-full"
+                        style={{ background: def.barStyle }}
                       />
                     </div>
                   </div>
@@ -204,6 +203,6 @@ export const StatGainBreakdownModal: React.FC<StatGainBreakdownModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </AnimatedModalShell>
   );
 };

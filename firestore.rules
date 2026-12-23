@@ -195,7 +195,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ownerId', 'title', 'category', 'targetDays',
-          'completedSteps', 'totalSteps', 'createdAt', 'updatedAt'
+          'completedSteps', 'totalSteps', 'unitLabel', 'targetUnits',
+          'completedUnits', 'paused', 'pausedAt', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == goalId && isValidId(data.id)
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
@@ -204,6 +205,11 @@ service cloud.firestore {
         && data.targetDays is number && data.targetDays >= 1 && data.targetDays <= 365
         && data.completedSteps is number && data.completedSteps >= 0 && data.completedSteps <= 1000
         && data.totalSteps is number && data.totalSteps >= 1 && data.totalSteps <= 1000
+        && (!('unitLabel' in data) || (data.unitLabel is string && data.unitLabel.size() >= 1 && data.unitLabel.size() <= 32))
+        && (!('targetUnits' in data) || (data.targetUnits is number && data.targetUnits > 0 && data.targetUnits <= 100000))
+        && (!('completedUnits' in data) || (data.completedUnits is number && data.completedUnits >= 0 && data.completedUnits <= 100000))
+        && (!('paused' in data) || data.paused is bool)
+        && (!('pausedAt' in data) || data.pausedAt == null || isValidDateKey(data.pausedAt))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -215,14 +221,16 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerId', 'goalId', 'questType', 'title', 'difficulty', 'scheduledDate',
+          'id', 'ownerId', 'goalId', 'questType', 'habitId', 'title', 'difficulty', 'scheduledDate',
           'completed', 'isRecoveryQuest', 'xpAwarded', 'rewardPointsAwarded',
-          'primaryStat', 'statXpAwarded', 'createdAt', 'updatedAt'
+          'primaryStat', 'statXpAwarded', 'pinned', 'estimatedMinutes',
+          'timeSlotLabel', 'placementReason', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == taskId && isValidId(data.id)
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
         && data.goalId is string && isValidId(data.goalId)
         && (!('questType' in data) || data.questType in ['main', 'side'])
+        && (!('habitId' in data) || (data.habitId is string && isValidId(data.habitId)))
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && data.difficulty in ['E', 'D', 'C', 'B', 'A', 'S']
         && isValidDateKey(data.scheduledDate)
@@ -232,6 +240,10 @@ service cloud.firestore {
         && data.rewardPointsAwarded is number && data.rewardPointsAwarded >= 0 && data.rewardPointsAwarded <= 10000
         && (!('primaryStat' in data) || data.primaryStat in ['STR', 'AGI', 'VIT', 'INT', 'PER'])
         && (!('statXpAwarded' in data) || (data.statXpAwarded is number && data.statXpAwarded >= 0 && data.statXpAwarded <= 1000))
+        && (!('pinned' in data) || data.pinned is bool)
+        && (!('estimatedMinutes' in data) || (data.estimatedMinutes is number && data.estimatedMinutes >= 1 && data.estimatedMinutes <= 720))
+        && (!('timeSlotLabel' in data) || (data.timeSlotLabel is string && data.timeSlotLabel.size() <= 32))
+        && (!('placementReason' in data) || (data.placementReason is string && data.placementReason.size() <= 160))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -304,6 +316,80 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidTimeHHMM(val) {
+      return val is string && val.size() == 5 && val.matches('^\\d{2}:\\d{2}$');
+    }
+
+    function isValidRotaSettingsMap(s) {
+      return s is map
+        && s.keys().hasAll([
+          'templates', 'sleepStart', 'sleepEnd', 'commuteBufferMinutes',
+          'postCallRecoveryHours', 'unknownDayMaxMinutes', 'lightReviewMaxMinutes'
+        ])
+        && s.keys().hasOnly([
+          'templates', 'shiftOverrides', 'customShifts', 'sleepStart', 'sleepEnd',
+          'commuteBufferMinutes', 'postCallRecoveryHours', 'unknownDayMaxMinutes',
+          'lightReviewMaxMinutes'
+        ])
+        && s.templates is map && s.templates.keys().size() <= 7
+        && (!('shiftOverrides' in s) || (s.shiftOverrides is map && s.shiftOverrides.keys().size() <= 7))
+        && (!('customShifts' in s) || (s.customShifts is map && s.customShifts.keys().size() <= 13))
+        && isValidTimeHHMM(s.sleepStart)
+        && isValidTimeHHMM(s.sleepEnd)
+        && s.commuteBufferMinutes is number && s.commuteBufferMinutes >= 0 && s.commuteBufferMinutes <= 180
+        && s.postCallRecoveryHours is number && s.postCallRecoveryHours >= 0 && s.postCallRecoveryHours <= 16
+        && s.unknownDayMaxMinutes is number && s.unknownDayMaxMinutes >= 0 && s.unknownDayMaxMinutes <= 360
+        && s.lightReviewMaxMinutes is number && s.lightReviewMaxMinutes >= 0 && s.lightReviewMaxMinutes <= 120;
+    }
+
+    function isValidShiftRotaDoc(data, userId, rotaId) {
+      return data.keys().hasAll(['id', 'ownerId', 'type', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'type', 'monthKey', 'entries', 'settings', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == rotaId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (
+          (data.type == 'settings'
+            && rotaId == 'settings'
+            && 'settings' in data
+            && isValidRotaSettingsMap(data.settings))
+          ||
+          (data.type == 'month'
+            && isValidMonthKey(rotaId)
+            && 'monthKey' in data && data.monthKey == rotaId
+            && 'entries' in data && data.entries is map && data.entries.size() <= 31)
+        );
+    }
+
+    function isValidRecurringHabit(data, userId, habitId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'questType', 'goalId', 'difficulty',
+          'scheduleMode', 'customDays', 'shiftPolicy', 'paused',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'questType', 'goalId', 'difficulty',
+          'primaryStat', 'estimatedMinutes', 'scheduleMode', 'customDays',
+          'shiftPolicy', 'paused', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == habitId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.questType in ['main', 'side']
+        && data.goalId is string && isValidId(data.goalId)
+        && data.difficulty in ['E', 'D', 'C', 'B', 'A', 'S']
+        && (!('primaryStat' in data) || data.primaryStat in ['STR', 'AGI', 'VIT', 'INT', 'PER'])
+        && (!('estimatedMinutes' in data) || (data.estimatedMinutes is number && data.estimatedMinutes >= 1 && data.estimatedMinutes <= 720))
+        && data.scheduleMode in ['daily', 'weekdays', 'custom']
+        && data.customDays is list && data.customDays.size() <= 7
+        && (data.customDays.size() == 0 || (data.customDays[0] is number && data.customDays[0] >= 0 && data.customDays[0] <= 6))
+        && data.shiftPolicy in ['always', 'skip_call_24h', 'light_on_post_call']
+        && data.paused is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -355,7 +441,8 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/users/$(userId))
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'title', 'category', 'targetDays', 'completedSteps', 'totalSteps', 'updatedAt'
+            'title', 'category', 'targetDays', 'completedSteps', 'totalSteps',
+            'unitLabel', 'targetUnits', 'completedUnits', 'paused', 'pausedAt', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(goalId) && isOwner(userId);
       }
@@ -386,7 +473,8 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/users/$(userId))
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'title', 'difficulty', 'scheduledDate', 'completed', 'xpAwarded',
-            'rewardPointsAwarded', 'primaryStat', 'statXpAwarded', 'updatedAt'
+            'rewardPointsAwarded', 'primaryStat', 'statXpAwarded', 'pinned',
+            'estimatedMinutes', 'timeSlotLabel', 'placementReason', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(taskId) && isOwner(userId);
       }
@@ -438,6 +526,55 @@ service cloud.firestore {
             'bossQuestAdded', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(evaluationId) && isOwner(userId);
+      }
+
+      match /rota/{rotaId} {
+        allow get: if isValidId(userId) && isValidId(rotaId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(rotaId)
+          && isOwner(userId)
+          && isValidShiftRotaDoc(incoming(), userId, rotaId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId) && isValidId(rotaId)
+          && isOwner(userId)
+          && isValidShiftRotaDoc(incoming(), userId, rotaId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().type == existing().type
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'entries', 'settings', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(rotaId) && isOwner(userId);
+      }
+
+      match /habits/{habitId} {
+        allow get: if isValidId(userId) && isValidId(habitId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(habitId)
+          && isOwner(userId)
+          && isValidRecurringHabit(incoming(), userId, habitId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId) && isValidId(habitId)
+          && isOwner(userId)
+          && isValidRecurringHabit(incoming(), userId, habitId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'questType', 'goalId', 'difficulty', 'primaryStat',
+            'estimatedMinutes', 'scheduleMode', 'customDays', 'shiftPolicy',
+            'paused', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(habitId) && isOwner(userId);
       }
     }
 

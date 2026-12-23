@@ -13,10 +13,12 @@
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "@formkit/auto-animate": "^0.11.0",
     "@google/genai": "^3.7.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/web-push": "^3.6.4",
     "@vitejs/plugin-react": "^6.1.1",
+    "clsx": "^2.1.1",
     "dotenv": "^17.2.3",
     "eslint": "^10.16.0",
     "express": "^4.21.2",
@@ -25,6 +27,7 @@
     "motion": "^12.23.24",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
+    "tailwind-merge": "^3.7.3",
     "vite": "^8.3.0",
     "vite-plugin-pwa": "^2.0.0",
     "web-push": "^4.0.0"

@@ -19,7 +19,7 @@ export default defineConfig(() => {
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
           'sw-notifications.js',
-          'system_notify.mp3',
+          'assets/aistudio/public_glitch-screen_d54d6d6f.mp3',
           'assets/aistudio/3f7db077-a49f-407f-be93-1c776a0cba59_7ea2f91c.jpeg',
         ],
         manifest: {
@@ -116,6 +116,18 @@ export default defineConfig(() => {
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),
       },
+      dedupe: ['react', 'react-dom'],
+    },
+    optimizeDeps: {
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'motion/react',
+        'lucide-react',
+      ],
     },
     server: {
       hmr: process.env.DISABLE_HMR !== 'true',

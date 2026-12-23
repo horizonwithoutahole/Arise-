@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   Activity,
   AlertTriangle,
   Award,
+  CalendarDays,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
@@ -18,8 +20,12 @@ import {
   Loader2,
   LogIn,
   MoonStar,
+  Pause,
+  Pin,
+  Play,
   Plus,
   RefreshCw,
+  Repeat,
   Scissors,
   Share2,
   Shield,
@@ -41,8 +47,10 @@ import {
   createCloudTask,
   createInitialProfile,
   deleteCloudGoalAndTasks,
+  deleteCloudHabit,
   deleteCloudReward,
   deleteCloudTask,
+  ensureCloudHabitTask,
   ensureCloudUserInitialized,
   makeId,
   markCloudEvaluationBossAdded,
@@ -51,11 +59,19 @@ import {
   redeemCloudReward,
   resetCloudUserProgress,
   rescheduleCloudTasks,
+  rescheduleCloudTasksWithSlots,
   sanitizeId,
   sanitizePartnerTaskBank,
   saveCloudEvaluation,
+  saveCloudHabit,
+  saveCloudRotaMonth,
+  saveCloudRotaSettings,
   splitCloudTask,
+  subscribeCloudHabits,
+  subscribeCloudRota,
   subscribeUserData,
+  toggleCloudGoalPaused,
+  updateCloudGoalUnits,
   updateCloudPartnerTaskBank,
   updateCloudProfileSettings,
   updateCloudProgression,
@@ -165,7 +181,6 @@ import { PublicHunterCardView } from './components/PublicHunterCardView';
 import { EndOfDayCheckInModal } from './components/EndOfDayCheckInModal';
 import { SplitOrExtendTaskModal } from './components/SplitOrExtendTaskModal';
 import {
-  analyzeAndRestructureDelayedGoals,
   formatShortDateLabel,
   getOverdueGoalTasks,
   SplitTaskSessionDraft,
@@ -180,11 +195,82 @@ import {
   CompressedHunterCard,
   FullHunterCard,
 } from './components/HunterStatusSection';
+import { ShiftCalendarModal } from './components/ShiftCalendarModal';
+import { ShiftIcon } from './lib/shiftIcons';
+import { RebalanceProposalModal } from './components/RebalanceProposalModal';
+import { RecurringHabitsModal } from './components/RecurringHabitsModal';
+import { GoalUnitProgressSection } from './components/GoalUnitProgressSection';
+import { CommandNavigation, CommandTab } from './components/CommandNavigation';
+import { HunterCommandBanner } from './components/HunterCommandBanner';
+import { DailyProgressPanel } from './components/DailyProgressPanel';
+import { QuestBoardSection } from './components/QuestBoardSection';
+import {
+  buildHabitTaskId,
+  buildMaterializedHabitTask,
+  RecurringHabit,
+} from './lib/habits';
+import {
+  buildRotaRebalanceProposal,
+  computeDayAvailability,
+  createDefaultShiftRotaState,
+  getShiftAccentStyles,
+  isBuiltInShift,
+  normalizeRotaSettings,
+  PaintedShiftType,
+  RebalanceProposalSummary,
+  resolveShiftDef,
+  SHIFT_ENTRY_ID_REGEX,
+  ShiftRotaState,
+} from './lib/shiftRotaEngine';
 
-type ActiveTab = 'hunter' | 'quests' | 'goals' | 'rewards' | 'profile';
+type ActiveTab = CommandTab;
 
 const LOCAL_STORAGE_KEY = 'arise_system_guest_v1';
+const LOCAL_ROTA_STORAGE_KEY = 'arise_shift_rota_v1';
+const LOCAL_HABITS_STORAGE_KEY = 'arise_recurring_habits_v1';
 const ONBOARDING_DONE_KEY = 'arise_profile_onboarded_v1';
+const SIDEBAR_AUTO_COLLAPSE_KEY = 'arise_sidebar_auto_collapse_v1';
+
+function loadLocalHabits(): RecurringHabit[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_HABITS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (h): h is RecurringHabit =>
+        Boolean(h && typeof h === 'object' && typeof h.id === 'string' && typeof h.title === 'string')
+    );
+  } catch {
+    return [];
+  }
+}
+
+function loadLocalRotaState(): ShiftRotaState {
+  try {
+    const raw = localStorage.getItem(LOCAL_ROTA_STORAGE_KEY);
+    if (!raw) return createDefaultShiftRotaState();
+    const parsed = JSON.parse(raw) as Partial<ShiftRotaState>;
+    const entries: Record<string, PaintedShiftType> = {};
+    if (parsed.entries && typeof parsed.entries === 'object') {
+      for (const [k, v] of Object.entries(parsed.entries)) {
+        if (
+          /^\d{4}-\d{2}-\d{2}$/.test(k) &&
+          typeof v === 'string' &&
+          (isBuiltInShift(v) || SHIFT_ENTRY_ID_REGEX.test(v))
+        ) {
+          entries[k] = v as PaintedShiftType;
+        }
+      }
+    }
+    return {
+      entries,
+      settings: normalizeRotaSettings(parsed.settings),
+    };
+  } catch {
+    return createDefaultShiftRotaState();
+  }
+}
 
 interface LocalSnapshot {
   profile: CloudHunterProfile;
@@ -331,8 +417,29 @@ export default function App() {
   localSnapshotRef.current = localSnapshot;
 
   const unsubDataRef = useRef<(() => void) | null>(null);
+  const unsubRotaRef = useRef<(() => void) | null>(null);
+  const unsubHabitsRef = useRef<(() => void) | null>(null);
+  const materializedHabitKeysRef = useRef<Set<string>>(new Set());
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>('quests');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('hunter');
+  const [sidebarAutoCollapse, setSidebarAutoCollapse] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_AUTO_COLLAPSE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const toggleSidebarAutoCollapse = () => {
+    setSidebarAutoCollapse((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SIDEBAR_AUTO_COLLAPSE_KEY, String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
 
@@ -341,11 +448,16 @@ export default function App() {
   const [cloudTasks, setCloudTasks] = useState<DailyTask[]>([]);
   const [cloudRewards, setCloudRewards] = useState<RewardItem[]>([]);
   const [cloudEvaluations, setCloudEvaluations] = useState<SystemEvaluationRecord[]>([]);
+  const [rota, setRota] = useState<ShiftRotaState>(() => loadLocalRotaState());
+  const [habits, setHabits] = useState<RecurringHabit[]>(() => loadLocalHabits());
 
   const [selectedDate, setSelectedDate] = useState<string>(() => getLocalDateKey());
   const [questWeekOffset, setQuestWeekOffset] = useState<number>(0);
   const [expandedGoalScheduleIds, setExpandedGoalScheduleIds] = useState<string[]>([]);
   const [plannerOpen, setPlannerOpen] = useState(false);
+  const [shiftCalendarOpen, setShiftCalendarOpen] = useState(false);
+  const [habitsModalOpen, setHabitsModalOpen] = useState(false);
+  const [rebalanceProposal, setRebalanceProposal] = useState<RebalanceProposalSummary | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [eodModalOpen, setEodModalOpen] = useState(false);
   const [splitTargetTask, setSplitTargetTask] = useState<DailyTask | null>(null);
@@ -388,6 +500,8 @@ export default function App() {
 
   const latestProfileRef = useRef<CloudHunterProfile>(profile);
   latestProfileRef.current = profile;
+  const handleChooseDeductXpRef = useRef<(() => Promise<void>) | null>(null);
+  const handleChoosePenaltyDimensionRef = useRef<(() => Promise<void>) | null>(null);
 
   const commitLocalSnapshot = (
     updater: LocalSnapshot | ((prev: LocalSnapshot) => LocalSnapshot)
@@ -408,12 +522,39 @@ export default function App() {
     if (unsubDataRef.current) {
       unsubDataRef.current();
     }
+    if (unsubRotaRef.current) {
+      unsubRotaRef.current();
+    }
+    if (unsubHabitsRef.current) {
+      unsubHabitsRef.current();
+    }
     unsubDataRef.current = subscribeUserData(uid, {
       onProfile: setCloudProfile,
       onGoals: setCloudGoals,
       onTasks: setCloudTasks,
       onRewards: setCloudRewards,
       onEvaluations: setCloudEvaluations,
+    });
+    unsubRotaRef.current = subscribeCloudRota(uid, {
+      onRota: (entries, settings) => {
+        const next: ShiftRotaState = { entries, settings };
+        setRota(next);
+        try {
+          localStorage.setItem(LOCAL_ROTA_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // Ignore storage quota issues
+        }
+      },
+    });
+    unsubHabitsRef.current = subscribeCloudHabits(uid, {
+      onHabits: (nextHabits) => {
+        setHabits(nextHabits);
+        try {
+          localStorage.setItem(LOCAL_HABITS_STORAGE_KEY, JSON.stringify(nextHabits));
+        } catch {
+          // Ignore storage quota issues
+        }
+      },
     });
   };
 
@@ -425,6 +566,52 @@ export default function App() {
     const type: SystemNotifyType =
       tone === 'penalty' ? 'warning' : tone === 'levelup' ? 'level_up' : 'info';
     notify({ type, title, body: detail });
+  };
+
+  const notifyPenaltyJudgment = (
+    missedCount: number,
+    xpAtStake: number,
+    currentTotalXp: number
+  ) => {
+    const deductAmount = Math.min(currentTotalXp, xpAtStake);
+    notify({
+      type: 'penalty',
+      stamp: 'WARNING',
+      title: 'Penalty Judgment Triggered',
+      body: `${missedCount} missed quests recorded. Choose to deduct -${deductAmount} XP immediately or enter the 30-minute Penalty Dimension.`,
+      stats: {
+        penaltyXp: deductAmount,
+        countLabel: '3 / 3 Misses',
+      },
+      actions: [
+        {
+          id: 'deduct_xp',
+          label: `Deduct from XP (-${deductAmount} XP)`,
+          sublabel: 'Clear warning immediately via XP penalty',
+          tone: 'danger',
+          onSelect: async () => {
+            if (handleChooseDeductXpRef.current) {
+              await handleChooseDeductXpRef.current();
+            } else {
+              setPenaltyModalOpen(true);
+            }
+          },
+        },
+        {
+          id: 'enter_dimension',
+          label: 'Enter Penalty Dimension',
+          sublabel: '30-minute survival trial · 0 XP lost if cleared',
+          tone: 'primary',
+          onSelect: async () => {
+            if (handleChoosePenaltyDimensionRef.current) {
+              await handleChoosePenaltyDimensionRef.current();
+            } else {
+              setPenaltyModalOpen(true);
+            }
+          },
+        },
+      ],
+    });
   };
 
   const emitNewlyUnlockedRewards = (
@@ -505,6 +692,14 @@ export default function App() {
         unsubDataRef.current();
         unsubDataRef.current = null;
       }
+      if (unsubRotaRef.current) {
+        unsubRotaRef.current();
+        unsubRotaRef.current = null;
+      }
+      if (unsubHabitsRef.current) {
+        unsubHabitsRef.current();
+        unsubHabitsRef.current = null;
+      }
 
       if (!firebaseUser) {
         setCloudProfile(null);
@@ -512,6 +707,8 @@ export default function App() {
         setCloudTasks([]);
         setCloudRewards([]);
         setCloudEvaluations([]);
+        setRota(loadLocalRotaState());
+        setHabits(loadLocalHabits());
         setNeedsCloudProfileSetup(false);
         setAuthReady(true);
         return;
@@ -564,6 +761,14 @@ export default function App() {
         unsubDataRef.current();
         unsubDataRef.current = null;
       }
+      if (unsubRotaRef.current) {
+        unsubRotaRef.current();
+        unsubRotaRef.current = null;
+      }
+      if (unsubHabitsRef.current) {
+        unsubHabitsRef.current();
+        unsubHabitsRef.current = null;
+      }
     };
   }, []);
 
@@ -588,6 +793,7 @@ export default function App() {
   // Automatic Daily Rollover Check
   useEffect(() => {
     const todayKey = getLocalDateKey();
+    if (!authReady || (user && !cloudProfile)) return;
     if (!profile || profile.lastRolloverDate >= todayKey) return;
 
     const result = evaluateDailyRollover(profile, tasks, todayKey, goals);
@@ -629,7 +835,7 @@ export default function App() {
         body: 'Your Streak Shield absorbed missed quests and preserved your streak.',
       });
     }
-  }, [profile, tasks, goals, isCloudMode, user]);
+  }, [authReady, cloudProfile, profile, tasks, goals, isCloudMode, user]);
 
   // Shared 30-Minute Penalty Dimension Countdown Timer
   useEffect(() => {
@@ -950,6 +1156,72 @@ export default function App() {
     };
   }, []);
 
+  // Idempotent recurring habit materialization for the viewed date (>= today)
+  useEffect(() => {
+    if (!authReady || (user && !cloudProfile)) return;
+    if (!hasCompletedOnboarding || needsCloudProfileSetup) return;
+    if (habits.length === 0) return;
+
+    const currentTodayKey = getLocalDateKey();
+    if (selectedDate < currentTodayKey) return;
+
+    const modeKey = isCloudMode && user ? `cloud:${user.uid}` : 'local';
+    const existingIds = new Set(tasks.map((t) => t.id));
+    const existingHabitDates = new Set(
+      tasks
+        .filter((t) => t.habitId)
+        .map((t) => `${t.habitId}:${t.scheduledDate}`)
+    );
+
+    const toCreate: DailyTask[] = [];
+    for (const habit of habits) {
+      if (habit.paused) continue;
+      const guardKey = `${modeKey}:${selectedDate}:${habit.id}`;
+      if (materializedHabitKeysRef.current.has(guardKey)) continue;
+
+      const deterministicId = buildHabitTaskId(habit.id, selectedDate);
+      if (
+        existingIds.has(deterministicId) ||
+        existingHabitDates.has(`${habit.id}:${selectedDate}`)
+      ) {
+        materializedHabitKeysRef.current.add(guardKey);
+        continue;
+      }
+
+      const materialized = buildMaterializedHabitTask(habit, selectedDate, rota, goals);
+      if (!materialized) continue;
+      materializedHabitKeysRef.current.add(guardKey);
+      toCreate.push(materialized);
+    }
+
+    if (toCreate.length === 0) return;
+
+    if (isCloudMode && user) {
+      for (const taskItem of toCreate) {
+        void ensureCloudHabitTask(user.uid, taskItem);
+      }
+    } else {
+      commitLocalSnapshot((prev) => {
+        const prevIds = new Set(prev.tasks.map((t) => t.id));
+        const fresh = toCreate.filter((t) => !prevIds.has(t.id));
+        if (fresh.length === 0) return prev;
+        return { ...prev, tasks: [...fresh, ...prev.tasks] };
+      });
+    }
+  }, [
+    authReady,
+    user,
+    cloudProfile,
+    hasCompletedOnboarding,
+    needsCloudProfileSetup,
+    habits,
+    selectedDate,
+    rota,
+    goals,
+    tasks,
+    isCloudMode,
+  ]);
+
   const syncAfterAIResponse = (meta: {
     provider: 'gemini' | 'groq';
     model: string;
@@ -1140,38 +1412,16 @@ export default function App() {
     setAiInFlight(true);
     try {
       const weeklyStats = computeWeeklyEvaluationStats(profile, tasks, goals, now);
-      const restructurePlans = analyzeAndRestructureDelayedGoals({
+      // Never silently move quests during weekly eval — build a rota-aware proposal for user approval
+      const proposal = buildRotaRebalanceProposal({
         goals,
         tasks,
         todayKey: today,
+        rota,
+        triggerReason: 'Weekly evaluation detected missed or conflicting goal quests — review before applying.',
       });
-      const allMoves = restructurePlans.flatMap((plan) =>
-        plan.rescheduledTasks.map((move) => ({
-          taskId: move.taskId,
-          scheduledDate: move.newDate,
-        }))
-      );
-      if (allMoves.length > 0) {
-        if (isCloudMode && user) {
-          await rescheduleCloudTasks(user.uid, allMoves);
-        } else {
-          const moveMap = new Map(allMoves.map((m) => [m.taskId, m.scheduledDate]));
-          commitLocalSnapshot((prev) => ({
-            ...prev,
-            tasks: prev.tasks.map((t) =>
-              moveMap.has(t.id) ? { ...t, scheduledDate: moveMap.get(t.id)! } : t
-            ),
-          }));
-        }
-        weeklyStats.restructuredGoals = restructurePlans.map((p) => ({
-          goalId: p.goalId,
-          goalTitle: p.goalTitle,
-          missedCount: p.missedCount,
-          movedTaskCount: p.movedTaskCount,
-          previousEndDate: p.previousEndDate,
-          targetEndDate: p.targetEndDate,
-          extendedDays: p.extendedDays,
-        }));
+      if (proposal.moves.length > 0 || proposal.overflow.length > 0) {
+        setRebalanceProposal(proposal);
       }
 
       const res = await callClientSystemAI<WeeklyEvaluationResultPayload>({
@@ -1224,12 +1474,12 @@ export default function App() {
         type: 'ai_message',
         stamp: 'WEEKLY EVALUATION',
         title:
-          allMoves.length > 0
-            ? `Weekly Eval Ready · ${restructurePlans.length} Goal${restructurePlans.length === 1 ? '' : 's'} Restructured`
+          proposal.moves.length > 0
+            ? `Weekly Eval Ready · Review ${proposal.moves.length} Proposed Change${proposal.moves.length === 1 ? '' : 's'}`
             : 'Sunday Weekly Evaluation Ready',
         body:
-          allMoves.length > 0
-            ? `${res.data.assessment} Auto-rebalanced ${allMoves.length} overdue/upcoming task(s) to keep your goals on track.`
+          proposal.moves.length > 0
+            ? `${res.data.assessment} Review proposed schedule adjustments (no tasks moved silently).`
             : res.data.assessment,
         stats: { countLabel: `${weeklyStats.completionRatePct}% Rate` },
       });
@@ -1723,44 +1973,6 @@ export default function App() {
     }
   };
 
-  const notifyPenaltyJudgment = (
-    missedCount: number,
-    xpAtStake: number,
-    currentTotalXp: number
-  ) => {
-    const deductAmount = Math.min(currentTotalXp, xpAtStake);
-    notify({
-      type: 'penalty',
-      stamp: 'WARNING',
-      title: 'Penalty Judgment Triggered',
-      body: `${missedCount} missed quests recorded. Choose to deduct -${deductAmount} XP immediately or enter the 30-minute Penalty Dimension.`,
-      stats: {
-        penaltyXp: deductAmount,
-        countLabel: '3 / 3 Misses',
-      },
-      actions: [
-        {
-          id: 'deduct_xp',
-          label: `Deduct from XP (-${deductAmount} XP)`,
-          sublabel: 'Clear warning immediately via XP penalty',
-          tone: 'danger',
-          onSelect: async () => {
-            await handleChooseDeductXp();
-          },
-        },
-        {
-          id: 'enter_dimension',
-          label: 'Enter Penalty Dimension',
-          sublabel: '30-minute survival trial · 0 XP lost if cleared',
-          tone: 'primary',
-          onSelect: async () => {
-            await handleChoosePenaltyDimension();
-          },
-        },
-      ],
-    });
-  };
-
   const handleMarkTaskMissed = async (task: DailyTask) => {
     if (task.completed) return;
     if (task.scheduledDate === todayKey && !task.isRecoveryQuest) {
@@ -2040,6 +2252,9 @@ export default function App() {
     });
   };
 
+  handleChooseDeductXpRef.current = handleChooseDeductXp;
+  handleChoosePenaltyDimensionRef.current = handleChoosePenaltyDimension;
+
   const handleAbandonDimension = async () => {
     const curProfile = latestProfileRef.current;
     const stake = curProfile.penalty?.pendingPenaltyXp ?? 150;
@@ -2136,8 +2351,22 @@ export default function App() {
   };
 
   const handleSaveGoal = async (
-    goalData: { title: string; category: Goal['category']; targetDays: number },
-    steps: Array<{ title: string; difficulty: TaskDifficulty; dayOffset: number }>
+    goalData: {
+      title: string;
+      category: Goal['category'];
+      targetDays: number;
+      unitLabel?: string;
+      targetUnits?: number;
+      completedUnits?: number;
+    },
+    steps: Array<{
+      title: string;
+      difficulty: TaskDifficulty;
+      dayOffset: number;
+      estimatedMinutes?: number;
+      timeSlotLabel?: string;
+      placementReason?: string;
+    }>
   ) => {
     if (isCloudMode && user) {
       await createCloudGoalWithTasks(user.uid, goalData, steps);
@@ -2150,6 +2379,13 @@ export default function App() {
         targetDays: goalData.targetDays,
         completedSteps: 0,
         totalSteps: steps.length,
+        ...(goalData.unitLabel ? { unitLabel: goalData.unitLabel } : {}),
+        ...(typeof goalData.targetUnits === 'number' && goalData.targetUnits > 0
+          ? {
+              targetUnits: goalData.targetUnits,
+              completedUnits: Math.min(goalData.targetUnits, Math.max(0, goalData.completedUnits ?? 0)),
+            }
+          : {}),
         createdAt: new Date().toISOString(),
       };
       const baseDate = new Date();
@@ -2166,6 +2402,11 @@ export default function App() {
           completed: false,
           isRecoveryQuest: false,
           primaryStat: inferPrimaryStat(s.title, goalData.category, 'main'),
+          ...(typeof s.estimatedMinutes === 'number' && s.estimatedMinutes > 0
+            ? { estimatedMinutes: Math.round(s.estimatedMinutes) }
+            : {}),
+          ...(s.timeSlotLabel ? { timeSlotLabel: s.timeSlotLabel } : {}),
+          ...(s.placementReason ? { placementReason: s.placementReason } : {}),
         };
       });
       commitLocalSnapshot((prev) => ({
@@ -2349,40 +2590,136 @@ export default function App() {
   };
 
   const handleRestructureGoalNow = async (goalId: string) => {
-    const targetGoals = goals.filter((g) => g.id === goalId);
-    const plans = analyzeAndRestructureDelayedGoals({
-      goals: targetGoals,
+    const proposal = buildRotaRebalanceProposal({
+      goals,
       tasks,
       todayKey,
+      rota,
+      targetGoalId: goalId,
+      triggerReason: 'Missed or shift-conflicting goal tasks detected — review proposed rebalance.',
     });
-    const moves = plans.flatMap((p) =>
-      p.rescheduledTasks.map((m) => ({
-        taskId: m.taskId,
-        scheduledDate: m.newDate,
-      }))
-    );
-    if (moves.length === 0) return;
+    if (proposal.moves.length === 0 && proposal.overflow.length === 0) {
+      notify({
+        type: 'info',
+        stamp: 'ROTA CHECK',
+        title: 'No Unpinned Changes Needed',
+        body: 'All unpinned unfinished quests fit your current shift calendar.',
+      });
+      return;
+    }
+    setRebalanceProposal(proposal);
+  };
+
+  const handleSaveRota = async (
+    nextRota: ShiftRotaState,
+    changedMonthKeys: string[],
+    settingsChanged: boolean
+  ) => {
+    setRota(nextRota);
+    try {
+      localStorage.setItem(LOCAL_ROTA_STORAGE_KEY, JSON.stringify(nextRota));
+    } catch {
+      // Ignore storage quota issues
+    }
 
     if (isCloudMode && user) {
-      await rescheduleCloudTasks(user.uid, moves);
+      if (settingsChanged) {
+        await saveCloudRotaSettings(user.uid, nextRota.settings);
+      }
+      for (const mk of changedMonthKeys) {
+        const monthEntries: Record<string, PaintedShiftType> = {};
+        for (const [dk, val] of Object.entries(nextRota.entries)) {
+          if (dk.startsWith(`${mk}-`)) {
+            monthEntries[dk] = val;
+          }
+        }
+        await saveCloudRotaMonth(user.uid, mk, monthEntries);
+      }
+    }
+
+    const proposal = buildRotaRebalanceProposal({
+      goals,
+      tasks,
+      todayKey,
+      rota: nextRota,
+      triggerReason: 'Shift calendar updated — review affected unfinished unpinned quests.',
+    });
+    if (proposal.moves.length > 0 || proposal.overflow.length > 0) {
+      setRebalanceProposal(proposal);
     } else {
-      const map = new Map(moves.map((m) => [m.taskId, m.scheduledDate]));
+      notify({
+        type: 'info',
+        stamp: 'ROTA SAVED',
+        title: 'Shift Calendar Saved',
+        body: 'No unfinished unpinned quests conflict with your updated shifts.',
+      });
+    }
+  };
+
+  const handleApplyRebalanceProposal = async (proposal: RebalanceProposalSummary) => {
+    if (proposal.moves.length === 0) return;
+    const pinnedSet = new Set(tasks.filter((t) => t.pinned).map((t) => t.id));
+    const completedSet = new Set(tasks.filter((t) => t.completed).map((t) => t.id));
+    const safeMoves = proposal.moves.filter(
+      (m) => !pinnedSet.has(m.taskId) && !completedSet.has(m.taskId)
+    );
+    if (safeMoves.length === 0) return;
+
+    if (isCloudMode && user) {
+      await rescheduleCloudTasksWithSlots(
+        user.uid,
+        safeMoves.map((m) => ({
+          taskId: m.taskId,
+          scheduledDate: m.newDate,
+          timeSlotLabel: m.newTimeSlotLabel,
+          placementReason: m.reason,
+          estimatedMinutes: m.estimatedMinutes,
+        }))
+      );
+    } else {
+      const moveMap = new Map(safeMoves.map((m) => [m.taskId, m]));
       commitLocalSnapshot((prev) => ({
         ...prev,
-        tasks: prev.tasks.map((t) =>
-          map.has(t.id) ? { ...t, scheduledDate: map.get(t.id)! } : t
-        ),
+        tasks: prev.tasks.map((t) => {
+          const mv = moveMap.get(t.id);
+          if (!mv || t.completed || t.pinned) return t;
+          return {
+            ...t,
+            scheduledDate: mv.newDate,
+            ...(mv.newTimeSlotLabel ? { timeSlotLabel: mv.newTimeSlotLabel } : {}),
+            placementReason: mv.reason,
+            estimatedMinutes: mv.estimatedMinutes,
+          };
+        }),
       }));
     }
-    const plan = plans[0];
+
     notify({
       type: 'info',
-      stamp: 'GOAL RESTRUCTURED',
-      title: `Rebalanced "${plan.goalTitle}"`,
-      body:
-        plan.extendedDays > 0
-          ? `Moved ${plan.movedTaskCount} task(s) from today through ${plan.targetEndDate} (+${plan.extendedDays}d buffer).`
-          : `Moved ${plan.movedTaskCount} task(s) evenly to finish by ${plan.targetEndDate}.`,
+      stamp: 'SCHEDULE UPDATED',
+      title: `Applied ${safeMoves.length} Change${safeMoves.length === 1 ? '' : 's'}`,
+      body: `Preserved ${proposal.preservedPinnedCount} pinned and ${proposal.preservedCompletedCount} completed quest(s).`,
+    });
+  };
+
+  const handleTogglePinTask = async (task: DailyTask) => {
+    if (task.completed) return;
+    const nextPinned = !task.pinned;
+    if (isCloudMode && user) {
+      await updateCloudTaskDetails(user.uid, task.id, { pinned: nextPinned });
+    } else {
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) => (t.id === task.id ? { ...t, pinned: nextPinned } : t)),
+      }));
+    }
+    notify({
+      type: 'info',
+      stamp: nextPinned ? 'PINNED' : 'UNPINNED',
+      title: nextPinned ? 'Quest Pinned' : 'Quest Unpinned',
+      body: nextPinned
+        ? `"${task.title}" will be protected from automatic rebalance proposals.`
+        : `"${task.title}" can now be proposed for rescheduling when shifts change.`,
     });
   };
 
@@ -2488,6 +2825,94 @@ export default function App() {
         goals: prev.goals.filter((g) => g.id !== goalId),
         tasks: prev.tasks.filter((t) => t.goalId !== goalId),
       }));
+    }
+  };
+
+  const handleUpdateGoalUnits = async (
+    goalId: string,
+    patch: { unitLabel?: string; targetUnits: number; completedUnits: number }
+  ) => {
+    const safeTarget = Math.min(100000, Math.max(1, patch.targetUnits));
+    const safeDone = Math.min(safeTarget, Math.max(0, patch.completedUnits));
+    if (isCloudMode && user) {
+      await updateCloudGoalUnits(user.uid, goalId, {
+        ...patch,
+        targetUnits: safeTarget,
+        completedUnits: safeDone,
+      });
+    } else {
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        goals: prev.goals.map((g) =>
+          g.id === goalId
+            ? {
+                ...g,
+                ...(patch.unitLabel ? { unitLabel: patch.unitLabel } : {}),
+                targetUnits: safeTarget,
+                completedUnits: safeDone,
+              }
+            : g
+        ),
+      }));
+    }
+  };
+
+  const handleToggleGoalPaused = async (goal: Goal) => {
+    const nextPaused = !goal.paused;
+    if (isCloudMode && user) {
+      await toggleCloudGoalPaused(user.uid, goal.id, nextPaused, todayKey);
+    } else {
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        goals: prev.goals.map((g) =>
+          g.id === goal.id
+            ? { ...g, paused: nextPaused, pausedAt: nextPaused ? todayKey : undefined }
+            : g
+        ),
+      }));
+    }
+    notify({
+      type: 'info',
+      stamp: nextPaused ? 'GOAL PAUSED' : 'GOAL RESUMED',
+      title: nextPaused ? `Paused "${goal.title}"` : `Resumed "${goal.title}"`,
+      body: nextPaused
+        ? 'Completed history is preserved. Missed-quest warnings and rebalancing are paused for this goal.'
+        : 'Goal is active again and included in shift-aware planning.',
+    });
+  };
+
+  const handleSaveHabit = async (habit: RecurringHabit) => {
+    const modeKey = isCloudMode && user ? `cloud:${user.uid}` : 'local';
+    // Clear guard for selectedDate so newly added/unpaused habits materialize immediately
+    materializedHabitKeysRef.current.delete(`${modeKey}:${selectedDate}:${habit.id}`);
+    materializedHabitKeysRef.current.delete(`${modeKey}:${todayKey}:${habit.id}`);
+
+    const nextHabits = habits.some((h) => h.id === habit.id)
+      ? habits.map((h) => (h.id === habit.id ? habit : h))
+      : [habit, ...habits];
+
+    setHabits(nextHabits);
+    try {
+      localStorage.setItem(LOCAL_HABITS_STORAGE_KEY, JSON.stringify(nextHabits));
+    } catch {
+      // Ignore storage quota issues
+    }
+
+    if (isCloudMode && user) {
+      await saveCloudHabit(user.uid, habit);
+    }
+  };
+
+  const handleDeleteHabit = async (habitId: string) => {
+    const nextHabits = habits.filter((h) => h.id !== habitId);
+    setHabits(nextHabits);
+    try {
+      localStorage.setItem(LOCAL_HABITS_STORAGE_KEY, JSON.stringify(nextHabits));
+    } catch {
+      // Ignore storage quota issues
+    }
+    if (isCloudMode && user) {
+      await deleteCloudHabit(user.uid, habitId);
     }
   };
 
@@ -3029,6 +3454,7 @@ export default function App() {
     planProvenance?: PlanProvenance;
     alreadyCompleted?: number;
     studyDaysPerWeek?: number;
+    rotaContext?: string;
     onPhaseChange?: (phase: 'lookup' | 'plan') => void;
   }): Promise<BreakdownResultPayload> => {
     if (aiInFlight) {
@@ -3142,6 +3568,7 @@ export default function App() {
         planProvenance: resolvedProvenance,
         alreadyCompleted: params.alreadyCompleted,
         studyDaysPerWeek: params.studyDaysPerWeek,
+        rotaContext: params.rotaContext,
         uid: user?.uid,
       });
 
@@ -3380,248 +3807,353 @@ export default function App() {
     }
   };
 
+  const todayMainPending = todayPendingTasks.filter((t) => getTaskQuestType(t) === 'main');
+  const todaySidePending = todayPendingTasks.filter((t) => getTaskQuestType(t) === 'side');
+  const todayCompletedTasks = todayAllTasks.filter((t) => t.completed);
+  const todayAvailability = computeDayAvailability({ dateKey: todayKey, rota });
+  const todayPotentialPenalty = Math.min(
+    profile.totalXp,
+    todayPendingTasks.reduce((sum, t) => sum + DIFFICULTY_TABLE[t.difficulty].penaltyXpLoss, 0)
+  );
+  const activeHabitsCount = habits.filter((h) => !h.paused).length;
+  const hasPenaltyAlert =
+    profile.penalty?.mode === 'choice' ||
+    profile.penalty?.mode === 'dimension' ||
+    profile.penalty?.mode === 'warning' ||
+    Boolean(profile.penalty?.active);
+
   return (
-    <div className="min-h-[100dvh] system-backdrop text-slate-100 pb-safe-page">
-      {/* Desktop Top Bar Contract: 3 zones separated by gap-8 */}
-      <header className="sticky top-0 z-30 border-b border-[#2a3655] bg-[#0b0e17]/92 backdrop-blur-md pt-safe">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-12 md:h-16 flex items-center justify-between gap-4 sm:gap-8">
-          <a
-            href="#top"
-            onClick={(e) => {
-              e.preventDefault();
-              setActiveTab('quests');
-            }}
-            className="font-display text-lg font-bold tracking-tight bg-gradient-to-r from-sky-300 via-indigo-200 to-purple-300 bg-clip-text text-transparent whitespace-nowrap shrink-0"
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-[100dvh] system-backdrop text-slate-100 pb-safe-page">
+        <CommandNavigation
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          onOpenNewGoal={() => setPlannerOpen(true)}
+          hunterName={profile.displayName}
+          hunterRank={getRankFromXp(profile.totalXp).rank}
+          hunterLevel={getLevelProgress(profile.totalXp).level}
+          activeHabitsCount={activeHabitsCount}
+          pendingTodayCount={todayPendingTasks.length}
+          hasPenaltyAlert={hasPenaltyAlert}
+          autoCollapse={sidebarAutoCollapse}
+          onToggleAutoCollapse={toggleSidebarAutoCollapse}
+        />
+
+        <div
+          className={`min-h-[100dvh] transition-[padding] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            sidebarAutoCollapse ? 'md:pl-[72px]' : 'md:pl-[240px]'
+          }`}
+        >
+          <main
+            className={
+              activeTab === 'calendar'
+                ? 'w-full min-h-[calc(100dvh-76px)] md:min-h-[100dvh] px-0 pt-0 pb-0'
+                : 'max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 pb-8 space-y-6'
+            }
           >
-            Arise System
-          </a>
+            {/* Warning State (1 or 2 missed quests accumulated) */}
+            {activeTab !== 'hunter' && activeTab !== 'calendar' && profile.penalty?.mode === 'warning' && (
+              <section className="rounded-2xl border border-amber-500/35 bg-amber-950/25 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2.5 text-amber-200">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>
+                    Missed Quest Counter:{' '}
+                    <strong className="font-mono text-amber-300">
+                      {profile.penalty.missedTasksCount} / 3
+                    </strong>{' '}
+                    ({profile.penalty.pendingPenaltyXp ?? 0} XP at stake). Missing 3 pending quests triggers XP Deduction or the Penalty Dimension.
+                  </span>
+                </div>
+                <span className="font-mono text-amber-300/90 tabular-nums shrink-0">
+                  {3 - profile.penalty.missedTasksCount} remaining
+                </span>
+              </section>
+            )}
 
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
-            {(
-              [
-                { id: 'hunter', label: 'Hunter' },
-                { id: 'quests', label: 'Quests' },
-                { id: 'goals', label: 'Goals' },
-                { id: 'rewards', label: 'Rewards' },
-                { id: 'profile', label: 'Profile' },
-              ] as const
-            ).map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 cursor-pointer ${
-                  activeTab === item.id
-                    ? 'text-[#38bdf8] border-[#38bdf8]'
-                    : 'text-slate-400 border-transparent hover:text-slate-100'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </nav>
-
-          <div className="shrink-0">
-            <button
-              type="button"
-              onClick={() => setPlannerOpen(true)}
-              className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[40px] px-3.5 md:px-4 py-1.5 rounded-lg system-btn-primary font-semibold text-xs md:text-sm transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>New Goal</span>
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
-        {/* TAB 0: DEDICATED HUNTER CARD SECTION (First in nav order; Quests remains default landing page) */}
-        {activeTab === 'hunter' && (
-          <div className="space-y-6">
-            <FullHunterCard
-              profile={profile}
-              tasks={tasks}
-              goals={goals}
-              todayCompletedCount={todayCompletedCount}
-              todayTotalCount={todayAllTasks.length}
-              isCloudMode={isCloudMode}
-              authReady={authReady}
-              aiInFlight={aiInFlight}
-              aiQuotaReached={aiQuotaReached}
-              pulsedStat={pulsedStat}
-              onOpenProfile={() => setActiveTab('profile')}
-              onRequestBriefing={handleRequestBriefing}
-              onOpenEodCheckIn={handleQuickPushTest}
-              onRunMonthlyEvaluation={() => void handleRunMonthlyEvaluationManual()}
-              onSignIn={handleSignIn}
-              onOpenShare={() => setShareOpen(true)}
-              onEquipTitle={(newTitle) =>
-                void handleUpdateSettings({
-                  displayName: profile.displayName,
-                  equippedTitle: newTitle,
-                  avatarId: normalizeAvatarId(profile.avatarId),
-                  notificationPrefs: profile.notificationPrefs,
-                })
-              }
-              onOpenPenaltyModal={() => setPenaltyModalOpen(true)}
-            />
-
-            {(systemBriefing || briefingError) && (
-              <div
-                className={`rounded-2xl border px-4 py-3.5 flex items-start justify-between gap-3 text-xs font-mono ${
-                  briefingError
-                    ? 'border-rose-500/45 bg-rose-950/35 text-rose-200'
-                    : 'border-sky-400/40 bg-sky-950/30 text-sky-100'
-                }`}
-              >
-                <div className="space-y-1 leading-relaxed">
-                  <p>{briefingError || systemBriefing?.message}</p>
-                  {systemBriefing?.focusQuestTitle && !briefingError && (
-                    <p className="text-purple-300">
-                      Target Quest:{' '}
-                      <span className="text-slate-100">{systemBriefing.focusQuestTitle}</span>
+            {/* Choice State (3 missed quests reached -> open 2-option judgment) */}
+            {profile.penalty?.mode === 'choice' && (
+              <section className="rounded-2xl border border-rose-500/50 bg-rose-950/40 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <h2 className="text-sm font-semibold text-rose-200">
+                      3 Missed Quests Reached · Judgment Required
+                    </h2>
+                    <p className="text-xs sm:text-sm text-rose-200/80">
+                      Choose between deducting{' '}
+                      <span className="font-mono font-semibold text-rose-100">
+                        -{Math.min(profile.totalXp, profile.penalty.pendingPenaltyXp ?? 0)} XP
+                      </span>{' '}
+                      or entering the Penalty Dimension.
                     </p>
-                  )}
+                  </div>
                 </div>
                 <button
                   type="button"
-                  aria-label="Dismiss System directive"
-                  onClick={() => {
-                    setSystemBriefing(null);
-                    setBriefingError(null);
-                  }}
-                  className="min-w-[44px] min-h-[44px] -m-2 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-100 shrink-0 cursor-pointer"
+                  onClick={() => setPenaltyModalOpen(true)}
+                  className="min-h-[44px] px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-slate-950 font-semibold text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <X className="w-4 h-4" />
+                  Open Penalty Choice
                 </button>
-              </div>
+              </section>
             )}
-          </div>
-        )}
 
-        {/* Warning State (1 or 2 missed quests accumulated — compact footer already renders inside Status Window) */}
-        {activeTab !== 'hunter' && profile.penalty?.mode === 'warning' && (
-          <section className="rounded-2xl border border-amber-500/35 bg-amber-950/25 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2.5 text-amber-200">
-              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-              <span>
-                Missed Quest Counter:{' '}
-                <strong className="font-mono text-amber-300">
-                  {profile.penalty.missedTasksCount} / 3
-                </strong>{' '}
-                ({profile.penalty.pendingPenaltyXp ?? 0} XP at stake). Missing 3 pending quests triggers XP Deduction or the Penalty Dimension.
-              </span>
-            </div>
-            <span className="font-mono text-amber-300/90 tabular-nums shrink-0">
-              {3 - profile.penalty.missedTasksCount} remaining
-            </span>
-          </section>
-        )}
+            {/* Penalty Dimension Active Card */}
+            {profile.penalty?.mode === 'dimension' && (
+              <section className="rounded-2xl border border-rose-500/50 bg-rose-950/35 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <h2 className="text-sm sm:text-base font-semibold text-rose-200">
+                        Penalty Dimension Active · 30-Minute Trial
+                      </h2>
+                      <span className="inline-flex items-center gap-1 font-mono text-xs font-bold text-amber-200 tabular-nums">
+                        <Clock className="w-3.5 h-3.5 text-amber-400" />
+                        {formatCountdown(dimensionSecondsLeft)}
+                      </span>
+                    </div>
+                    <p className="text-xs text-rose-200/80">
+                      Normal quest XP is halved. Clear a System Task, Fixed Task, or Partner Task before the timer hits 00:00 or -
+                      {Math.min(profile.totalXp, profile.penalty.pendingPenaltyXp ?? 0)} XP will be deducted.
+                    </p>
+                  </div>
+                </div>
 
-        {/* Choice State (3 missed quests reached -> open 2-option judgment) */}
-        {profile.penalty?.mode === 'choice' && (
-          <section className="rounded-2xl border border-rose-500/50 bg-rose-950/40 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <h2 className="text-sm font-semibold text-rose-200">
-                  3 Missed Quests Reached · Judgment Required
-                </h2>
-                <p className="text-xs sm:text-sm text-rose-200/80">
-                  Choose between deducting{' '}
-                  <span className="font-mono font-semibold text-rose-100">
-                    -{Math.min(profile.totalXp, profile.penalty.pendingPenaltyXp ?? 0)} XP
-                  </span>{' '}
-                  or entering the Penalty Dimension.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setPenaltyModalOpen(true)}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-slate-950 font-semibold text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Open Penalty Choice
-            </button>
-          </section>
-        )}
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleAbandonDimension()}
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl border border-rose-500/50 bg-rose-950/60 text-rose-200 text-xs font-semibold hover:bg-rose-600 hover:text-white transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    Abandon (-{Math.min(profile.totalXp, profile.penalty.pendingPenaltyXp ?? 0)} XP)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPenaltyModalOpen(true)}
+                    className="min-h-[44px] px-4 py-2 rounded-xl system-btn-primary text-xs font-semibold whitespace-nowrap cursor-pointer"
+                  >
+                    Open Penalty Dimension
+                  </button>
+                </div>
+              </section>
+            )}
 
-        {/* Penalty Dimension Active Card */}
-        {profile.penalty?.mode === 'dimension' && (
-          <section className="rounded-2xl border border-rose-500/50 bg-rose-950/35 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h2 className="text-sm sm:text-base font-semibold text-rose-200">
-                    Penalty Dimension Active · 30-Minute Trial
-                  </h2>
-                  <span className="inline-flex items-center gap-1 font-mono text-xs font-bold text-amber-200 tabular-nums">
-                    <Clock className="w-3.5 h-3.5 text-amber-400" />
-                    {formatCountdown(dimensionSecondsLeft)}
+            {/* Legacy Recovery Penalty Banner */}
+            {profile.penalty?.active &&
+              profile.penalty.mode !== 'choice' &&
+              profile.penalty.mode !== 'dimension' && (
+                <section className="rounded-2xl border border-rose-500/45 bg-rose-950/35 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <h2 className="text-sm font-semibold text-rose-200">
+                        Penalty Quest Active · XP Gains Halved (50%)
+                      </h2>
+                      <p className="text-xs sm:text-sm text-rose-200/80">
+                        {profile.penalty.reason} (-{profile.penalty.xpDeducted} XP lost). Complete{' '}
+                        <span className="font-mono font-semibold text-rose-100">
+                          {profile.penalty.recoveryTarget - profile.penalty.recoveryCompleted}
+                        </span>{' '}
+                        task(s) to clear the penalty and recover 50% of lost XP.
+                      </p>
+                    </div>
+                  </div>
+                  <span className="font-mono text-xs font-semibold text-rose-300 tabular-nums shrink-0">
+                    Recovery {profile.penalty.recoveryCompleted}/{profile.penalty.recoveryTarget}
                   </span>
-                </div>
-                <p className="text-xs text-rose-200/80">
-                  Normal quest XP is halved. Clear a System Task, Fixed Task, or Partner Task before the timer hits 00:00 or -
-                  {Math.min(profile.totalXp, profile.penalty.pendingPenaltyXp ?? 0)} XP will be deducted.
+                </section>
+              )}
+
+            <AnimatePresence mode="wait">
+              {activeTab === 'hunter' && (
+                <motion.div
+                  key="tab-hunter"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.16, ease: 'easeOut' }}
+                  className="space-y-6"
+                >
+                  <HunterCommandBanner
+                    profile={profile}
+                    aiInFlight={aiInFlight}
+                    aiQuotaReached={aiQuotaReached}
+                    onRequestBriefing={handleRequestBriefing}
+                    onOpenNewGoal={() => setPlannerOpen(true)}
+                    onOpenShare={() => setShareOpen(true)}
+                  />
+
+                  {(systemBriefing || briefingError) && (
+                    <div
+                      className={`rounded-2xl border px-4 py-3.5 flex items-start justify-between gap-3 text-xs font-mono ${
+                        briefingError
+                          ? 'border-rose-500/45 bg-rose-950/35 text-rose-200'
+                          : 'border-sky-400/40 bg-sky-950/30 text-sky-100'
+                      }`}
+                    >
+                      <div className="space-y-1 leading-relaxed">
+                        <p>{briefingError || systemBriefing?.message}</p>
+                        {systemBriefing?.focusQuestTitle && !briefingError && (
+                          <p className="text-violet-300">
+                            Target Quest:{' '}
+                            <span className="text-slate-100">{systemBriefing.focusQuestTitle}</span>
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Dismiss System directive"
+                        onClick={() => {
+                          setSystemBriefing(null);
+                          setBriefingError(null);
+                        }}
+                        className="min-w-[40px] min-h-[40px] -m-1.5 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-100 shrink-0 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                    <div className="lg:col-span-4 order-1 lg:order-2">
+                      <DailyProgressPanel
+                        completedCount={todayCompletedCount}
+                        totalCount={todayAllTasks.length}
+                        mainPendingCount={todayMainPending.length}
+                        sidePendingCount={todaySidePending.length}
+                        potentialPenaltyXp={todayPotentialPenalty}
+                        profile={profile}
+                        todayAvailability={todayAvailability}
+                        rotaSettings={rota.settings}
+                        activeHabitsCount={activeHabitsCount}
+                        dimensionSecondsLeft={dimensionSecondsLeft}
+                        onOpenCalendar={() => setActiveTab('calendar')}
+                        onOpenHabits={() => setActiveTab('habits')}
+                        onOpenPenaltyModal={() => setPenaltyModalOpen(true)}
+                      />
+                    </div>
+
+                    <div className="lg:col-span-8 order-2 lg:order-1">
+                      <QuestBoardSection
+                        layoutIdPrefix="hunter"
+                        profile={profile}
+                        goals={goals}
+                        pendingMainQuests={todayMainPending}
+                        pendingSideQuests={todaySidePending}
+                        completedTasks={todayCompletedTasks}
+                        selectedDate={todayKey}
+                        todayKey={todayKey}
+                        addQuestOpen={addQuestOpen}
+                        onToggleAddQuest={() => setAddQuestOpen((prev) => !prev)}
+                        quickQuestType={quickQuestType}
+                        onChangeQuickQuestType={setQuickQuestType}
+                        quickTaskTitle={quickTaskTitle}
+                        onChangeQuickTaskTitle={setQuickTaskTitle}
+                        quickTaskGoalId={quickTaskGoalId}
+                        onChangeQuickTaskGoalId={setQuickTaskGoalId}
+                        quickTaskDifficulty={quickTaskDifficulty}
+                        onChangeQuickTaskDifficulty={setQuickTaskDifficulty}
+                        quickTaskStat={quickTaskStat}
+                        onChangeQuickTaskStat={setQuickTaskStat}
+                        onSubmitQuickAdd={handleQuickAddTask}
+                        onCompleteTask={handleCompleteTask}
+                        onTogglePinTask={(t) => void handleTogglePinTask(t)}
+                        onOpenSplitTask={(t) => setSplitTargetTask(t)}
+                        onMarkTaskMissed={handleMarkTaskMissed}
+                        onDeleteTask={handleDeleteTask}
+                        onOpenPlanner={() => setPlannerOpen(true)}
+                        getTaskQuestType={getTaskQuestType}
+                        compactHeader
+                      />
+                    </div>
+                  </div>
+
+                  <div className="pt-2">
+                    <FullHunterCard
+                      profile={profile}
+                      tasks={tasks}
+                      goals={goals}
+                      todayCompletedCount={todayCompletedCount}
+                      todayTotalCount={todayAllTasks.length}
+                      isCloudMode={isCloudMode}
+                      authReady={authReady}
+                      aiInFlight={aiInFlight}
+                      aiQuotaReached={aiQuotaReached}
+                      pulsedStat={pulsedStat}
+                      onOpenProfile={() => setActiveTab('profile')}
+                      onRequestBriefing={handleRequestBriefing}
+                      onOpenEodCheckIn={handleQuickPushTest}
+                      onRunMonthlyEvaluation={() => void handleRunMonthlyEvaluationManual()}
+                      onSignIn={handleSignIn}
+                      onOpenShare={() => setShareOpen(true)}
+                      onEquipTitle={(newTitle) =>
+                        void handleUpdateSettings({
+                          displayName: profile.displayName,
+                          equippedTitle: newTitle,
+                          avatarId: normalizeAvatarId(profile.avatarId),
+                          notificationPrefs: profile.notificationPrefs,
+                        })
+                      }
+                      onOpenPenaltyModal={() => setPenaltyModalOpen(true)}
+                    />
+                  </div>
+                </motion.div>
+              )}
+
+        {/* TAB 1: DAILY QUESTS */}
+        {activeTab === 'quests' && (
+          <motion.section
+            key="tab-quests"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
+            className="space-y-6"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+              <div>
+                <h1 className="font-display text-2xl font-bold text-slate-50 tracking-tight">
+                  Quests
+                </h1>
+                <p className="text-sm text-slate-400 mt-0.5">
+                  Daily Main and Side Quests across your active week.
                 </p>
               </div>
+              {(() => {
+                const selectedAvail = computeDayAvailability({ dateKey: selectedDate, rota });
+                const shiftDef = resolveShiftDef(rota.settings, selectedAvail.shiftType);
+                const shiftAccent = getShiftAccentStyles(shiftDef.color);
+                return (
+                  <div className="text-xs font-mono tabular-nums text-slate-300 flex items-center gap-2">
+                    {!shiftDef.isUnknown && shiftDef.icon && shiftDef.icon !== 'none' ? (
+                      <span
+                        className="w-5 h-5 rounded-md flex items-center justify-center shrink-0"
+                        style={shiftAccent.pillStyle}
+                      >
+                        <ShiftIcon iconId={shiftDef.icon} className="w-3 h-3" />
+                      </span>
+                    ) : (
+                      <>
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={shiftAccent.dotStyle}
+                          aria-hidden="true"
+                        />
+                        <CalendarDays className="w-3.5 h-3.5 text-sky-400" />
+                      </>
+                    )}
+                    <span className="font-semibold text-slate-200">{shiftDef.label}</span>
+                    <span className="text-slate-600" aria-hidden="true">·</span>
+                    <span>
+                      {selectedAvail.availableMinutes}m free
+                      {selectedAvail.lightReviewOnly ? ' (light)' : ''}
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => void handleAbandonDimension()}
-                className="min-h-[44px] px-3.5 py-2 rounded-xl border border-rose-500/50 bg-rose-950/60 text-rose-200 text-xs font-semibold hover:bg-rose-600 hover:text-white transition-colors whitespace-nowrap cursor-pointer"
-              >
-                Abandon (-{Math.min(profile.totalXp, profile.penalty.pendingPenaltyXp ?? 0)} XP)
-              </button>
-              <button
-                type="button"
-                onClick={() => setPenaltyModalOpen(true)}
-                className="min-h-[44px] px-4 py-2 rounded-xl system-btn-primary text-xs font-semibold whitespace-nowrap cursor-pointer"
-              >
-                Open Penalty Dimension
-              </button>
-            </div>
-          </section>
-        )}
-
-        {/* Legacy Recovery Penalty Banner */}
-        {profile.penalty?.active &&
-          profile.penalty.mode !== 'choice' &&
-          profile.penalty.mode !== 'dimension' && (
-            <section className="rounded-2xl border border-rose-500/45 bg-rose-950/35 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-start gap-3">
-                <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
-                <div className="space-y-1">
-                  <h2 className="text-sm font-semibold text-rose-200">
-                    Penalty Quest Active · XP Gains Halved (50%)
-                  </h2>
-                  <p className="text-xs sm:text-sm text-rose-200/80">
-                    {profile.penalty.reason} (-{profile.penalty.xpDeducted} XP lost). Complete{' '}
-                    <span className="font-mono font-semibold text-rose-100">
-                      {profile.penalty.recoveryTarget - profile.penalty.recoveryCompleted}
-                    </span>{' '}
-                    task(s) to clear the penalty and recover 50% of lost XP.
-                  </p>
-                </div>
-              </div>
-              <span className="font-mono text-xs font-semibold text-rose-300 tabular-nums shrink-0">
-                Recovery {profile.penalty.recoveryCompleted}/{profile.penalty.recoveryTarget}
-              </span>
-            </section>
-          )}
-
-        {/* TAB 1: DAILY QUESTS (Default Landing Page) */}
-        {activeTab === 'quests' && (
-          <section className="space-y-6">
-            <CompressedHunterCard
-              profile={profile}
-              todayCompletedCount={todayCompletedCount}
-              todayTotalCount={todayAllTasks.length}
-              onOpenHunterSection={() => setActiveTab('hunter')}
-            />
             {(systemBriefing || briefingError) && (
               <div
                 className={`rounded-2xl border px-4 py-3.5 flex items-start justify-between gap-3 text-xs font-mono ${
@@ -3633,7 +4165,7 @@ export default function App() {
                 <div className="space-y-1 leading-relaxed">
                   <p>{briefingError || systemBriefing?.message}</p>
                   {systemBriefing?.focusQuestTitle && !briefingError && (
-                    <p className="text-purple-300">
+                    <p className="text-violet-300">
                       Target Quest: <span className="text-slate-100">{systemBriefing.focusQuestTitle}</span>
                     </p>
                   )}
@@ -3645,7 +4177,7 @@ export default function App() {
                     setSystemBriefing(null);
                     setBriefingError(null);
                   }}
-                  className="min-w-[44px] min-h-[44px] -m-2 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-100 shrink-0 cursor-pointer"
+                  className="min-w-[40px] min-h-[40px] -m-1.5 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-100 shrink-0 cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -3674,8 +4206,8 @@ export default function App() {
                 )
               )}
 
-            {/* Horizontal 7-Day Window Scroller with Compact Week Pager */}
-            <div className="space-y-2">
+            {/* Horizontal 7-Day Window Scroller */}
+            <div className="space-y-2.5">
               {(maxQuestWeekOffset > 0 || activeQuestWeekOffset > 0 || selectedDate !== todayKey) && (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
                   <div className="flex items-center gap-2 font-mono tabular-nums">
@@ -3696,7 +4228,7 @@ export default function App() {
                             setQuestWeekOffset(0);
                             setSelectedDate(todayKey);
                           }}
-                          className="min-h-[44px] px-1.5 -my-2 inline-flex items-center text-sky-300 hover:text-sky-200 underline underline-offset-2 cursor-pointer"
+                          className="min-h-[36px] px-1.5 inline-flex items-center text-sky-300 hover:text-sky-200 underline underline-offset-2 cursor-pointer"
                         >
                           Jump to Today
                         </button>
@@ -3717,7 +4249,7 @@ export default function App() {
                           d.setDate(d.getDate() + nextWeek * 7);
                           setSelectedDate(getLocalDateKey(d));
                         }}
-                        className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900/60 text-slate-300 hover:border-purple-400/40 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                        className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-lg border border-slate-800 bg-[#080f1f] text-slate-300 hover:border-sky-400/40 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                       >
                         <ChevronLeft className="w-4 h-4" />
                       </button>
@@ -3732,7 +4264,7 @@ export default function App() {
                           d.setDate(d.getDate() + nextWeek * 7);
                           setSelectedDate(getLocalDateKey(d));
                         }}
-                        className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900/60 text-slate-300 hover:border-purple-400/40 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                        className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-lg border border-slate-800 bg-[#080f1f] text-slate-300 hover:border-sky-400/40 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                       >
                         <ChevronRight className="w-4 h-4" />
                       </button>
@@ -3748,14 +4280,15 @@ export default function App() {
                     (t) => t.scheduledDate === dt.key && !t.completed
                   ).length;
                   return (
-                    <button
+                    <motion.button
                       key={dt.key}
                       type="button"
+                      whileTap={{ scale: 0.96 }}
                       onClick={() => setSelectedDate(dt.key)}
-                      className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-medium transition-all active:scale-[0.97] whitespace-nowrap shrink-0 snap-start cursor-pointer flex items-center gap-2 ${
+                      className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-medium transition-all whitespace-nowrap shrink-0 snap-start cursor-pointer flex items-center gap-2 ${
                         active
                           ? 'system-btn-primary font-semibold'
-                          : 'border border-slate-800 bg-slate-900/60 text-slate-300 hover:border-purple-400/40'
+                          : 'border border-slate-800/90 bg-[#080f1f]/90 text-slate-300 hover:border-sky-400/40'
                       }`}
                     >
                       <span>
@@ -3769,492 +4302,156 @@ export default function App() {
                       {count > 0 && (
                         <span
                           className={`font-mono tabular-nums ${
-                            active ? 'text-slate-950' : 'text-purple-300'
+                            active ? 'text-slate-950 font-bold' : 'text-sky-300'
                           }`}
                         >
                           {count}
                         </span>
                       )}
-                    </button>
+                    </motion.button>
                   );
                 })}
               </div>
             </div>
 
-            {/* Collapsible Add Quest Bar (Collapsed by default to prioritize pending & completed quests) */}
-            <div className="system-panel rounded-2xl overflow-hidden">
-              <button
-                type="button"
-                aria-expanded={addQuestOpen}
-                onClick={() => setAddQuestOpen((prev) => !prev)}
-                className="w-full min-h-[46px] px-4 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-900/45 transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Plus className="w-4 h-4 text-sky-400 shrink-0" />
-                  <span className="text-sm font-semibold text-slate-100 whitespace-nowrap">
-                    Add Quest
-                  </span>
-                  <span className="hidden sm:inline text-xs text-slate-400 truncate">
-                    · Quick-add a Main Quest or Side Quest
-                  </span>
-                </div>
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-300 whitespace-nowrap shrink-0">
-                  <span>{addQuestOpen ? 'Hide' : 'Expand'}</span>
-                  {addQuestOpen ? (
-                    <ChevronUp className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4 shrink-0" />
-                  )}
-                </span>
-              </button>
-
-              {addQuestOpen && (
-                <form
-                  onSubmit={handleQuickAddTask}
-                  className="p-4 pt-3.5 border-t border-slate-800/80 space-y-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950/80 p-1">
-                      <button
-                        type="button"
-                        onClick={() => setQuickQuestType('main')}
-                        className={`min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                          quickQuestType === 'main'
-                            ? 'system-btn-primary'
-                            : 'text-slate-400 hover:text-slate-100'
-                        }`}
-                      >
-                        Main Quest
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setQuickQuestType('side')}
-                        className={`min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                          quickQuestType === 'side'
-                            ? 'bg-purple-500 text-slate-950 shadow-[0_0_16px_-4px_rgba(168,85,247,0.7)]'
-                            : 'text-slate-400 hover:text-slate-100'
-                        }`}
-                      >
-                        Side Quest
-                      </button>
-                    </div>
-                    <span className="text-xs text-slate-400">
-                      {quickQuestType === 'main'
-                        ? 'Advances a linked Goal progress bar'
-                        : 'Standalone daily to-do not tied to a single goal'}
-                    </span>
-                  </div>
-
-                  <div className="flex flex-col md:flex-row gap-3">
-                    <input
-                      type="text"
-                      maxLength={160}
-                      value={quickTaskTitle}
-                      onChange={(e) => setQuickTaskTitle(e.target.value)}
-                      placeholder={
-                        quickQuestType === 'main'
-                          ? 'Add a Main Quest step linked to a goal...'
-                          : 'Add a quick Side Quest to your to-do list...'
-                      }
-                      className="flex-1 min-h-[44px] rounded-xl border border-purple-500/25 bg-slate-950/70 px-4 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
-                    />
-
-                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
-                      {quickQuestType === 'main' && goals.length > 0 && (
-                        <select
-                          aria-label="Parent goal"
-                          value={quickTaskGoalId}
-                          onChange={(e) => setQuickTaskGoalId(e.target.value)}
-                          className="min-h-[44px] max-w-[180px] rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-sky-400"
-                        >
-                          {goals.map((g) => (
-                            <option key={g.id} value={g.id}>
-                              {g.title}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-
-                      <select
-                        aria-label="Quest difficulty"
-                        value={quickTaskDifficulty}
-                        onChange={(e) => setQuickTaskDifficulty(e.target.value as TaskDifficulty)}
-                        className="min-h-[44px] rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs font-mono text-sky-300 focus:outline-none focus:border-sky-400"
-                      >
-                        {(['E', 'D', 'C', 'B', 'A', 'S'] as TaskDifficulty[]).map((d) => (
-                          <option key={d} value={d}>
-                            {d}-Rank (+{DIFFICULTY_TABLE[d].baseXp} / -{DIFFICULTY_TABLE[d].penaltyXpLoss} XP)
-                          </option>
-                        ))}
-                      </select>
-
-                      <select
-                        aria-label="Quest attribute"
-                        value={quickTaskStat}
-                        onChange={(e) =>
-                          setQuickTaskStat(e.target.value as 'AUTO' | AttributeKey)
-                        }
-                        className="min-h-[44px] rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs font-mono text-purple-300 focus:outline-none focus:border-sky-400"
-                      >
-                        <option value="AUTO">Stat: Auto</option>
-                        {ATTRIBUTE_KEYS.map((key) => (
-                          <option key={key} value={key}>
-                            {key} ({ATTRIBUTE_DEFINITIONS[key].label})
-                          </option>
-                        ))}
-                      </select>
-
-                      <button
-                        type="submit"
-                        className="min-h-[44px] px-4 py-2 rounded-xl system-btn-primary font-semibold text-sm transition-all whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        {quickQuestType === 'main' ? 'Add Main Quest' : 'Add Side Quest'}
-                      </button>
-                    </div>
-                  </div>
-                </form>
-              )}
-            </div>
-
-            {/* Missed Quest Risk Summary */}
             {pendingSelectedTasks.length > 0 && (
-              <div className="rounded-xl border border-rose-500/25 bg-rose-950/20 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2 text-rose-200">
+              <div className="rounded-xl border border-rose-500/25 bg-rose-950/18 px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 text-rose-200/90">
                   <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
                   <span>
-                    Missing 3 pending quests triggers XP deduction (up to{' '}
+                    Missing 3 pending quests triggers XP deduction (
                     <strong className="font-mono text-rose-300">
                       -{selectedDatePotentialPenalty} XP
                     </strong>{' '}
-                    at risk here) or the Penalty Dimension unless shielded.
+                    at risk here) or the Penalty Dimension.
                   </span>
                 </div>
                 <span className="font-mono text-slate-400 tabular-nums shrink-0">
-                  {profile.streakShields} Shield{profile.streakShields === 1 ? '' : 's'} active
+                  {profile.streakShields} Shield{profile.streakShields === 1 ? '' : 's'}
                 </span>
               </div>
             )}
 
-            {/* Categorized Main Quests & Side Quests */}
-            {pendingSelectedTasks.length === 0 ? (
-              <div className="system-panel rounded-2xl p-8 text-center space-y-3">
-                <p className="text-sm text-slate-300">
-                  No active Main Quests or Side Quests scheduled for this date.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setPlannerOpen(true)}
-                  className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-xl system-btn-primary font-semibold text-sm transition-all cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Break Down a Goal</span>
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-6">
-                {/* 1. Main Quests (Goal-linked daily steps) */}
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Target className="w-4 h-4 text-sky-400" />
-                      <h2 className="text-base font-semibold text-slate-100">
-                        Main Quests ({pendingMainQuests.length})
-                      </h2>
-                      <span className="hidden sm:inline text-xs text-slate-400">
-                        · Daily steps advancing your Goals
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setPlannerOpen(true)}
-                      className="text-xs font-medium text-purple-300 hover:text-sky-300 transition-colors cursor-pointer"
-                    >
-                      Break down a new goal
-                    </button>
-                  </div>
-
-                  {pendingMainQuests.length === 0 ? (
-                    <div className="system-panel rounded-2xl p-5 text-sm text-slate-400">
-                      No pending Main Quests for this date. Break down a Goal or add a Main Quest step above.
-                    </div>
-                  ) : (
-                    <div className="system-panel rounded-2xl divide-y divide-slate-800/80">
-                      {pendingMainQuests.map((task) => {
-                        const parentGoal = goals.find((g) => g.id === task.goalId);
-                        const preview = calculateTaskReward(
-                          task.difficulty,
-                          profile.currentStreak,
-                          Boolean(profile.penalty?.active)
-                        );
-                        const missLoss = DIFFICULTY_TABLE[task.difficulty].penaltyXpLoss;
-                        const taskStat = getTaskPrimaryStat(task, goals);
-                        const statDef = ATTRIBUTE_DEFINITIONS[taskStat];
-                        const statXpPreview = getStatXpForDifficulty(task.difficulty);
-
-                        return (
-                          <div
-                            key={task.id}
-                            className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 hover:bg-slate-900/40 transition-colors"
-                          >
-                            <div className="flex items-start sm:items-center gap-3 min-w-0">
-                              <button
-                                type="button"
-                                onClick={() => handleCompleteTask(task)}
-                                aria-label={`Complete ${task.title}`}
-                                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-sky-400 hover:bg-purple-500/15 hover:text-purple-300 transition-colors active:scale-95 shrink-0 cursor-pointer"
-                              >
-                                <Circle className="w-6 h-6" />
-                              </button>
-                              <div className="min-w-0 pt-0.5 sm:pt-0">
-                                <p className="text-sm sm:text-base font-medium text-slate-100 line-clamp-2 sm:truncate break-words">
-                                  {task.title}
-                                </p>
-                                <p className="text-xs text-slate-400 mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                                  <span
-                                    className={`inline-flex items-center px-1.5 py-0.5 rounded border font-mono text-[10px] font-bold tracking-wide ${statDef.tagClass}`}
-                                  >
-                                    {taskStat} +{statXpPreview} XP
-                                  </span>
-                                  <span className="font-mono text-sky-300 font-semibold">
-                                    {task.difficulty}-Rank
-                                  </span>
-                                  <span aria-hidden="true">·</span>
-                                  <span className="font-mono tabular-nums text-slate-200">
-                                    +{preview.xp} XP
-                                  </span>
-                                  <span aria-hidden="true">·</span>
-                                  <span className="font-mono tabular-nums text-purple-300">
-                                    +{preview.rewardPoints} pts
-                                  </span>
-                                  <span aria-hidden="true">·</span>
-                                  <span className="font-mono tabular-nums text-rose-400">
-                                    Miss: -{missLoss} XP
-                                  </span>
-                                  {parentGoal && (
-                                    <>
-                                      <span aria-hidden="true">·</span>
-                                      <span className="truncate max-w-[180px] text-sky-200/80">
-                                        {parentGoal.title}
-                                      </span>
-                                    </>
-                                  )}
-                                </p>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center justify-end gap-1 pl-[56px] sm:pl-0 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => setSplitTargetTask(task)}
-                                aria-label={`Split or adjust time for ${task.title}`}
-                                className="min-h-[44px] sm:min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs text-sky-300/90 hover:text-sky-100 hover:bg-sky-500/15 transition-colors whitespace-nowrap inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <Scissors className="w-3.5 h-3.5" />
-                                <span>Split / Time</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleMarkTaskMissed(task)}
-                                className="min-h-[44px] sm:min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs text-rose-300/85 hover:text-rose-200 hover:bg-rose-950/35 transition-colors whitespace-nowrap cursor-pointer"
-                              >
-                                Mark Missed
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteTask(task.id)}
-                                aria-label={`Delete ${task.title}`}
-                                className="min-w-[44px] min-h-[44px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center rounded-lg text-slate-500 hover:text-rose-400 transition-colors cursor-pointer"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                {/* 2. Side Quests (Quick standalone to-dos) */}
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Compass className="w-4 h-4 text-purple-400" />
-                      <h2 className="text-base font-semibold text-slate-100">
-                        Side Quests ({pendingSideQuests.length})
-                      </h2>
-                      <span className="hidden sm:inline text-xs text-slate-400">
-                        · Quick standalone to-do tasks
-                      </span>
-                    </div>
-                  </div>
-
-                  {pendingSideQuests.length === 0 ? (
-                    <div className="system-panel rounded-2xl p-5 text-sm text-slate-400">
-                      No pending Side Quests for this date. Switch the quick-add toggle above to Side Quest to add a standalone to-do.
-                    </div>
-                  ) : (
-                    <div className="system-panel rounded-2xl divide-y divide-slate-800/80">
-                      {pendingSideQuests.map((task) => {
-                        const preview = calculateTaskReward(
-                          task.difficulty,
-                          profile.currentStreak,
-                          Boolean(profile.penalty?.active)
-                        );
-                        const missLoss = DIFFICULTY_TABLE[task.difficulty].penaltyXpLoss;
-                        const taskStat = getTaskPrimaryStat(task, goals);
-                        const statDef = ATTRIBUTE_DEFINITIONS[taskStat];
-                        const statXpPreview = getStatXpForDifficulty(task.difficulty);
-
-                        return (
-                          <div
-                            key={task.id}
-                            className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 hover:bg-slate-900/40 transition-colors"
-                          >
-                            <div className="flex items-start sm:items-center gap-3 min-w-0">
-                              <button
-                                type="button"
-                                onClick={() => handleCompleteTask(task)}
-                                aria-label={`Complete ${task.title}`}
-                                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-purple-400 hover:bg-purple-500/15 hover:text-sky-300 transition-colors active:scale-95 shrink-0 cursor-pointer"
-                              >
-                                <Circle className="w-6 h-6" />
-                              </button>
-                              <div className="min-w-0 pt-0.5 sm:pt-0">
-                                <p className="text-sm sm:text-base font-medium text-slate-100 line-clamp-2 sm:truncate break-words">
-                                  {task.title}
-                                </p>
-                                <p className="text-xs text-slate-400 mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                                  <span
-                                    className={`inline-flex items-center px-1.5 py-0.5 rounded border font-mono text-[10px] font-bold tracking-wide ${statDef.tagClass}`}
-                                  >
-                                    {taskStat} +{statXpPreview} XP
-                                  </span>
-                                  <span className="font-mono text-purple-300 font-semibold">
-                                    {task.difficulty}-Rank
-                                  </span>
-                                  <span aria-hidden="true">·</span>
-                                  <span className="font-mono tabular-nums text-slate-200">
-                                    +{preview.xp} XP
-                                  </span>
-                                  <span aria-hidden="true">·</span>
-                                  <span className="font-mono tabular-nums text-purple-300">
-                                    +{preview.rewardPoints} pts
-                                  </span>
-                                  <span aria-hidden="true">·</span>
-                                  <span className="font-mono tabular-nums text-rose-400">
-                                    Miss: -{missLoss} XP
-                                  </span>
-                                  <span aria-hidden="true">·</span>
-                                  <span>Side To-Do</span>
-                                </p>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center justify-end gap-1 pl-[56px] sm:pl-0 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => setSplitTargetTask(task)}
-                                aria-label={`Split or adjust time for ${task.title}`}
-                                className="min-h-[44px] sm:min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs text-sky-300/90 hover:text-sky-100 hover:bg-sky-500/15 transition-colors whitespace-nowrap inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <Scissors className="w-3.5 h-3.5" />
-                                <span>Split / Time</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleMarkTaskMissed(task)}
-                                className="min-h-[44px] sm:min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs text-rose-300/85 hover:text-rose-200 hover:bg-rose-950/35 transition-colors whitespace-nowrap cursor-pointer"
-                              >
-                                Mark Missed
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteTask(task.id)}
-                                aria-label={`Delete ${task.title}`}
-                                className="min-w-[44px] min-h-[44px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center rounded-lg text-slate-500 hover:text-rose-400 transition-colors cursor-pointer"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* Completed Quests */}
-            {completedSelectedTasks.length > 0 && (
-              <div className="space-y-3">
-                <h3 className="text-sm font-medium text-slate-400">
-                  Completed ({completedSelectedTasks.length})
-                </h3>
-                <div className="system-panel rounded-2xl divide-y divide-slate-800/70 opacity-75">
-                  {completedSelectedTasks.map((task) => {
-                    const qType = getTaskQuestType(task);
-                    return (
-                      <div
-                        key={task.id}
-                        className="px-4 py-3 flex items-center justify-between gap-3"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <CheckCircle2 className="w-5 h-5 text-purple-400 shrink-0 ml-2.5 mr-2" />
-                          <div className="min-w-0">
-                            <p className="text-sm text-slate-300 line-through truncate">
-                              {task.title}
-                            </p>
-                            <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
-                              {getTaskPrimaryStat(task, goals)} +
-                              {task.statXpAwarded || getStatXpForDifficulty(task.difficulty)} XP ·{' '}
-                              {qType === 'main' ? 'Main Quest' : 'Side Quest'} · {task.difficulty}-Rank · +
-                              {task.xpAwarded || DIFFICULTY_TABLE[task.difficulty].baseXp} XP
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteTask(task.id)}
-                          aria-label={`Remove completed ${task.title}`}
-                          className="min-w-[44px] min-h-[44px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center rounded-lg text-slate-600 hover:text-rose-400 transition-colors shrink-0 cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </section>
+            <QuestBoardSection
+              layoutIdPrefix="quests"
+              profile={profile}
+              goals={goals}
+              pendingMainQuests={pendingMainQuests}
+              pendingSideQuests={pendingSideQuests}
+              completedTasks={completedSelectedTasks}
+              selectedDate={selectedDate}
+              todayKey={todayKey}
+              addQuestOpen={addQuestOpen}
+              onToggleAddQuest={() => setAddQuestOpen((prev) => !prev)}
+              quickQuestType={quickQuestType}
+              onChangeQuickQuestType={setQuickQuestType}
+              quickTaskTitle={quickTaskTitle}
+              onChangeQuickTaskTitle={setQuickTaskTitle}
+              quickTaskGoalId={quickTaskGoalId}
+              onChangeQuickTaskGoalId={setQuickTaskGoalId}
+              quickTaskDifficulty={quickTaskDifficulty}
+              onChangeQuickTaskDifficulty={setQuickTaskDifficulty}
+              quickTaskStat={quickTaskStat}
+              onChangeQuickTaskStat={setQuickTaskStat}
+              onSubmitQuickAdd={handleQuickAddTask}
+              onCompleteTask={handleCompleteTask}
+              onTogglePinTask={(t) => void handleTogglePinTask(t)}
+              onOpenSplitTask={(t) => setSplitTargetTask(t)}
+              onMarkTaskMissed={handleMarkTaskMissed}
+              onDeleteTask={handleDeleteTask}
+              onOpenPlanner={() => setPlannerOpen(true)}
+              getTaskQuestType={getTaskQuestType}
+            />
+          </motion.section>
         )}
 
-        {/* TAB 2: GOALS & PROGRESS BARS */}
-        {activeTab === 'goals' && (
-          <section className="space-y-6">
-            <CompressedHunterCard
-              profile={profile}
-              todayCompletedCount={todayCompletedCount}
-              todayTotalCount={todayAllTasks.length}
-              onOpenHunterSection={() => setActiveTab('hunter')}
+        {/* TAB 2: DEDICATED FULL-VIEWPORT CALENDAR PAGE */}
+        {activeTab === 'calendar' && (
+          <motion.section
+            key="tab-calendar"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.14, ease: 'easeOut' }}
+            className="w-full"
+          >
+            <ShiftCalendarModal
+              open
+              embedded
+              onClose={() => {}}
+              todayKey={todayKey}
+              rota={rota}
+              tasks={tasks}
+              initialFocusDateKey={selectedDate}
+              onOpenDayQuests={(dk) => {
+                setSelectedDate(dk);
+                setActiveTab('quests');
+              }}
+              onSaveRota={handleSaveRota}
             />
+          </motion.section>
+        )}
+
+        {/* TAB 3: DEDICATED HABITS PAGE */}
+        {activeTab === 'habits' && (
+          <motion.section
+            key="tab-habits"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
+            className="space-y-5"
+          >
+            <div>
+              <h1 className="font-display text-2xl font-bold text-slate-50 tracking-tight">
+                Habits
+              </h1>
+              <p className="text-sm text-slate-400 mt-0.5">
+                Manage recurring daily quests that auto-appear according to your schedule and shift rules.
+              </p>
+            </div>
+            <RecurringHabitsModal
+              open
+              embedded
+              onClose={() => {}}
+              habits={habits}
+              goals={goals}
+              rota={rota}
+              selectedDate={selectedDate}
+              onSaveHabit={handleSaveHabit}
+              onDeleteHabit={handleDeleteHabit}
+            />
+          </motion.section>
+        )}
+
+        {/* TAB 4: GOALS & PROGRESS BARS */}
+        {activeTab === 'goals' && (
+          <motion.section
+            key="tab-goals"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
+            className="space-y-6"
+          >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
-                <h2 className="text-xl font-semibold text-slate-100">Active Goals</h2>
+                <h1 className="font-display text-2xl font-bold text-slate-50 tracking-tight">
+                  Goals
+                </h1>
                 <p className="text-sm text-slate-400 mt-0.5">
-                  Track long-term goal completion bars across all broken-down daily quests.
+                  Track long-term goal completion bars and log real units done across broken-down daily quests.
                 </p>
               </div>
-              <button
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.96 }}
                 onClick={() => setPlannerOpen(true)}
-                className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-xl system-btn-primary font-semibold text-sm transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-xl system-btn-primary font-semibold text-sm transition-all whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 <span>Create Goal</span>
-              </button>
+              </motion.button>
             </div>
 
             {goals.length === 0 ? (
@@ -4325,29 +4522,54 @@ export default function App() {
                   })();
 
                   return (
-                    <div key={goal.id} className="system-panel rounded-2xl p-5 space-y-4">
+                    <div
+                      key={goal.id}
+                      className={`system-panel rounded-2xl p-5 space-y-4 transition-opacity ${
+                        goal.paused ? 'opacity-80 border-slate-700/80' : ''
+                      }`}
+                    >
                       <div className="flex items-start justify-between gap-3">
-                        <div className="space-y-1">
-                          <p className="text-xs text-slate-400">
+                        <div className="space-y-1 min-w-0">
+                          <p className="text-xs text-slate-400 flex flex-wrap items-center gap-1.5">
                             <span className="text-purple-300">{goal.category}</span>
-                            <span className="mx-1.5" aria-hidden="true">·</span>
+                            <span aria-hidden="true">·</span>
                             <span className="font-mono tabular-nums">{goal.targetDays}d horizon</span>
+                            {goal.paused && (
+                              <span className="px-1.5 py-0.5 rounded border border-amber-400/40 bg-amber-950/40 text-[10px] font-mono uppercase text-amber-200">
+                                Paused
+                              </span>
+                            )}
                           </p>
                           <h3 className="text-lg font-semibold text-slate-100">{goal.title}</h3>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteGoal(goal.id)}
-                          aria-label={`Delete goal ${goal.title}`}
-                          className="min-w-[44px] min-h-[44px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center rounded-lg text-slate-500 hover:text-rose-400 transition-colors shrink-0 cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleGoalPaused(goal)}
+                            aria-label={goal.paused ? `Resume goal ${goal.title}` : `Pause goal ${goal.title}`}
+                            title={goal.paused ? 'Resume goal' : 'Pause goal without losing history'}
+                            className={`min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+                              goal.paused
+                                ? 'border-emerald-500/40 bg-emerald-950/35 text-emerald-300 hover:bg-emerald-900/45'
+                                : 'border-slate-800 bg-slate-900/60 text-slate-400 hover:text-amber-300 hover:border-amber-500/40'
+                            }`}
+                          >
+                            {goal.paused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteGoal(goal.id)}
+                            aria-label={`Delete goal ${goal.title}`}
+                            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-slate-500 hover:text-rose-400 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
 
                       <div className="space-y-2">
                         <div className="flex items-center justify-between text-xs">
-                          <span className="text-slate-400">Goal Completion</span>
+                          <span className="text-slate-400">Step Completion</span>
                           <span className="font-mono tabular-nums text-sky-300 font-semibold">
                             {doneCount}/{totalCount} steps · {pct}%
                           </span>
@@ -4360,20 +4582,41 @@ export default function App() {
                         </div>
                       </div>
 
-                      {goalTasks.some((t) => !t.completed && t.scheduledDate < todayKey) && (
-                        <div className="rounded-xl border border-amber-500/35 bg-amber-950/20 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <span className="text-amber-200">
-                            {goalTasks.filter((t) => !t.completed && t.scheduledDate < todayKey).length} missed step(s) delaying progress
+                      <GoalUnitProgressSection
+                        goal={goal}
+                        onUpdateUnits={handleUpdateGoalUnits}
+                      />
+
+                      {goal.paused ? (
+                        <div className="rounded-xl border border-slate-700/80 bg-slate-950/55 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="text-slate-300">
+                            Paused — excluded from missed-quest warnings &amp; rebalancing. Completed history preserved.
                           </span>
                           <button
                             type="button"
-                            onClick={() => void handleRestructureGoalNow(goal.id)}
-                            className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-lg border border-amber-400/50 bg-amber-500/15 hover:bg-amber-500/25 text-amber-100 font-semibold transition-colors cursor-pointer"
+                            onClick={() => void handleToggleGoalPaused(goal)}
+                            className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-lg border border-emerald-400/50 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-100 font-semibold transition-colors cursor-pointer"
                           >
-                            <RefreshCw className="w-3 h-3" />
-                            <span>Rebalance Plan</span>
+                            <Play className="w-3 h-3" />
+                            <span>Resume</span>
                           </button>
                         </div>
+                      ) : (
+                        goalTasks.some((t) => !t.completed && t.scheduledDate < todayKey) && (
+                          <div className="rounded-xl border border-amber-500/35 bg-amber-950/20 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="text-amber-200">
+                              {goalTasks.filter((t) => !t.completed && t.scheduledDate < todayKey).length} missed step(s) delaying progress
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void handleRestructureGoalNow(goal.id)}
+                              className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-lg border border-amber-400/50 bg-amber-500/15 hover:bg-amber-500/25 text-amber-100 font-semibold transition-colors cursor-pointer"
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                              <span>Rebalance Plan</span>
+                            </button>
+                          </div>
+                        )
                       )}
 
                       {upcomingTasks.length > 0 ? (
@@ -4467,80 +4710,81 @@ export default function App() {
                 })}
               </div>
             )}
-          </section>
+          </motion.section>
         )}
 
-        {/* TAB 3: REWARD SHOP */}
+        {/* TAB 5: REWARD SHOP */}
         {activeTab === 'rewards' && (
-          <RewardShopView
-            rewardPoints={profile.rewardPoints}
-            streakShields={profile.streakShields}
-            rewards={rewards}
-            onRedeem={handleRedeemReward}
-            onCreateReward={handleCreateReward}
-            onDeleteReward={handleDeleteReward}
-          />
+          <motion.div
+            key="tab-rewards"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
+            className="space-y-5"
+          >
+            <div>
+              <h1 className="font-display text-2xl font-bold text-slate-50 tracking-tight">
+                Rewards
+              </h1>
+              <p className="text-sm text-slate-400 mt-0.5">
+                Spend earned points on custom rewards and streak shields.
+              </p>
+            </div>
+            <RewardShopView
+              rewardPoints={profile.rewardPoints}
+              streakShields={profile.streakShields}
+              rewards={rewards}
+              onRedeem={handleRedeemReward}
+              onCreateReward={handleCreateReward}
+              onDeleteReward={handleDeleteReward}
+            />
+          </motion.div>
         )}
 
-        {/* TAB 4: PROFILE, AVATAR, RANKS, BADGES, NOTIFICATIONS & CLOUD SYNC */}
+        {/* TAB 6: PROFILE, AVATAR, RANKS, BADGES, NOTIFICATIONS & CLOUD SYNC */}
         {activeTab === 'profile' && (
-          <ProfileBadgesView
-            profile={profile}
-            notificationPrefs={profile.notificationPrefs}
-            pushSchedule={webPushSchedule}
-            isCloudSignedIn={isCloudMode}
-            userEmail={user?.email}
-            onSignIn={handleSignIn}
-            onSignOut={handleSignOut}
-            onUpdateSettings={handleUpdateSettings}
-            onTriggerTestAlert={(t, d) => showToast(t, d, 'info')}
-            onTriggerEodCheckIn={() => setEodModalOpen(true)}
-            onResetProgress={handleResetProgress}
-            onUpdatePartnerTaskBank={handleUpdatePartnerTaskBank}
-            evaluations={evaluations}
-            onRunMonthlyEvaluation={handleRunMonthlyEvaluationManual}
-            onAcceptEvaluationBossQuest={handleAcceptEvaluationBossQuest}
-            aiBusy={aiInFlight}
-            lastAIProvider={lastAIProvider}
-            aiQuota={aiQuota}
-          />
+          <motion.div
+            key="tab-profile"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
+            className="space-y-5"
+          >
+            <div>
+              <h1 className="font-display text-2xl font-bold text-slate-50 tracking-tight">
+                Profile
+              </h1>
+              <p className="text-sm text-slate-400 mt-0.5">
+                Hunter settings, badges, notifications, and cloud sync.
+              </p>
+            </div>
+            <ProfileBadgesView
+              profile={profile}
+              notificationPrefs={profile.notificationPrefs}
+              pushSchedule={webPushSchedule}
+              isCloudSignedIn={isCloudMode}
+              userEmail={user?.email}
+              onSignIn={handleSignIn}
+              onSignOut={handleSignOut}
+              onUpdateSettings={handleUpdateSettings}
+              onTriggerTestAlert={(t, d) => showToast(t, d, 'info')}
+              onTriggerEodCheckIn={() => setEodModalOpen(true)}
+              onResetProgress={handleResetProgress}
+              onUpdatePartnerTaskBank={handleUpdatePartnerTaskBank}
+              evaluations={evaluations}
+              onRunMonthlyEvaluation={handleRunMonthlyEvaluationManual}
+              onAcceptEvaluationBossQuest={handleAcceptEvaluationBossQuest}
+              aiBusy={aiInFlight}
+              lastAIProvider={lastAIProvider}
+              aiQuota={aiQuota}
+            />
+          </motion.div>
         )}
-      </main>
-
-      {/* Mobile Fixed Bottom Thumb-Zone Navigation (Total sticky height <= 15% viewport) */}
-      <nav
-        aria-label="Mobile Navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-[#2a3655] bg-[#0b0e17]/95 backdrop-blur-md pb-safe"
-      >
-        <div className="grid grid-cols-5 h-14 items-center">
-          {(
-            [
-              { id: 'hunter', label: 'Hunter', Icon: Shield },
-              { id: 'quests', label: 'Quests', Icon: ListChecks },
-              { id: 'goals', label: 'Goals', Icon: Target },
-              { id: 'rewards', label: 'Rewards', Icon: ShoppingBag },
-              { id: 'profile', label: 'Profile', Icon: Award },
-            ] as const
-          ).map(({ id, label, Icon }) => {
-            const active = activeTab === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setActiveTab(id)}
-                className={`h-full flex flex-col items-center justify-center gap-0.5 transition-all active:scale-95 cursor-pointer ${
-                  active
-                    ? 'text-[#38bdf8] drop-shadow-[0_0_8px_rgba(56,189,248,0.6)]'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <Icon className="w-5 h-5" />
-                <span className="text-[10px] font-medium tracking-tight">{label}</span>
-              </button>
-            );
-          })}
+            </AnimatePresence>
+          </main>
         </div>
-      </nav>
 
       <GoalPlannerModal
         open={plannerOpen}
@@ -4549,8 +4793,45 @@ export default function App() {
         aiQuotaReached={aiQuotaReached}
         onPreparePlan={handlePrepareGoalPlan}
         onLookupQuestionBank={handleLookupQuestionBank}
+        rota={rota}
+        existingTasks={tasks}
+        onOpenShiftCalendar={() => setShiftCalendarOpen(true)}
         onRequestBreakdown={handleRequestBreakdown}
         onSaveGoal={handleSaveGoal}
+      />
+
+      <ShiftCalendarModal
+        open={shiftCalendarOpen}
+        onClose={() => setShiftCalendarOpen(false)}
+        todayKey={todayKey}
+        rota={rota}
+        tasks={tasks}
+        initialFocusDateKey={selectedDate}
+        onOpenDayQuests={(dk) => {
+          setSelectedDate(dk);
+          setActiveTab('quests');
+        }}
+        onSaveRota={handleSaveRota}
+      />
+
+      <RecurringHabitsModal
+        open={habitsModalOpen}
+        onClose={() => setHabitsModalOpen(false)}
+        habits={habits}
+        goals={goals}
+        rota={rota}
+        selectedDate={selectedDate}
+        onSaveHabit={handleSaveHabit}
+        onDeleteHabit={handleDeleteHabit}
+      />
+
+      <RebalanceProposalModal
+        open={Boolean(rebalanceProposal)}
+        proposal={rebalanceProposal}
+        todayKey={todayKey}
+        rotaSettings={rota.settings}
+        onClose={() => setRebalanceProposal(null)}
+        onApply={handleApplyRebalanceProposal}
       />
 
       <SocialShareModal
@@ -4613,6 +4894,7 @@ export default function App() {
 
       <OfflineIndicator />
       <SystemNotificationHost />
-    </div>
+      </div>
+    </MotionConfig>
   );
 }

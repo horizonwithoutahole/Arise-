@@ -1,11 +1,16 @@
 import React, { useMemo, useState } from 'react';
+import { motion } from 'motion/react';
+import { drawerSpring, gentleFade } from '../lib/motionPresets';
+import { IconActionButton, TactileButton } from './MotionPrimitives';
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  CalendarDays,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Crown,
   ExternalLink,
   FileText,
@@ -20,11 +25,22 @@ import {
   X,
 } from 'lucide-react';
 import {
+  DailyTask,
   DIFFICULTY_TABLE,
   getLocalDateKey,
   Goal,
   TaskDifficulty,
 } from '../lib/systemEngine';
+import {
+  buildRotaSummaryForAI,
+  createDefaultShiftRotaState,
+  scheduleGoalTasksWithRota,
+  getShiftAccentStyles,
+  resolveShiftDef,
+  SHIFT_META,
+  ShiftRotaState,
+} from '../lib/shiftRotaEngine';
+import { formatShortDateLabel } from '../lib/goalRescheduleUtils';
 import {
   BreakdownResultPayload,
   getGoalRegenRemaining,
@@ -101,6 +117,9 @@ interface GoalPlannerModalProps {
     sources: GroundedSourceLink[];
     outlineItems: string[];
   }>;
+  rota?: ShiftRotaState;
+  existingTasks?: DailyTask[];
+  onOpenShiftCalendar?: () => void;
   onRequestBreakdown: (params: {
     goalTitle: string;
     category: Goal['category'];
@@ -114,11 +133,26 @@ interface GoalPlannerModalProps {
     planProvenance?: PlanProvenance;
     alreadyCompleted?: number;
     studyDaysPerWeek?: number;
+    rotaContext?: string;
     onPhaseChange?: (phase: 'lookup' | 'plan') => void;
   }) => Promise<BreakdownResultPayload>;
   onSaveGoal: (
-    goal: { title: string; category: Goal['category']; targetDays: number },
-    steps: Array<{ title: string; difficulty: TaskDifficulty; dayOffset: number }>
+    goal: {
+      title: string;
+      category: Goal['category'];
+      targetDays: number;
+      unitLabel?: string;
+      targetUnits?: number;
+      completedUnits?: number;
+    },
+    steps: Array<{
+      title: string;
+      difficulty: TaskDifficulty;
+      dayOffset: number;
+      estimatedMinutes?: number;
+      timeSlotLabel?: string;
+      placementReason?: string;
+    }>
   ) => Promise<void>;
 }
 
@@ -171,6 +205,9 @@ export const GoalPlannerModal: React.FC<GoalPlannerModalProps> = ({
   aiQuotaReached,
   onPreparePlan,
   onLookupQuestionBank,
+  rota,
+  existingTasks,
+  onOpenShiftCalendar,
   onRequestBreakdown,
   onSaveGoal,
 }) => {
@@ -356,6 +393,58 @@ export const GoalPlannerModal: React.FC<GoalPlannerModalProps> = ({
       qbankApproach,
     ]
   );
+
+  const activeRota = useMemo(() => rota ?? createDefaultShiftRotaState(), [rota]);
+  const todayKeyLocal = getLocalDateKey();
+
+  const rotaPreviewSchedule = useMemo(() => {
+    // Estimate realistic doing + review minutes per task (adds ~25% review buffer for non-light/non-reading tasks)
+    const inputs = expandedSchedule.map((q, idx) => {
+      const baseMin = Math.max(10, Math.round(q.minutes || dailyMinutes || 30));
+      const isLight = !q.isBoss && (q.difficulty === 'E' || q.difficulty === 'D');
+      const reviewFraction = q.isBoss ? 0.2 : isLight ? 0.15 : 0.25;
+      const doingMinutes = Math.max(5, Math.round(baseMin * (1 - reviewFraction)));
+      const reviewMinutes = Math.max(0, baseMin - doingMinutes);
+      return {
+        id: `preview_${idx}_${q.phaseIndex}`,
+        title: q.title,
+        difficulty: q.difficulty,
+        doingMinutes,
+        reviewMinutes,
+        canSplit: !q.isBoss,
+        isLightReview: isLight || /^review/i.test(q.title),
+        isBoss: Boolean(q.isBoss),
+        orderIndex: idx,
+        phaseIndex: q.phaseIndex,
+      };
+    });
+
+    return scheduleGoalTasksWithRota({
+      tasks: inputs,
+      startDateKey: todayKeyLocal,
+      targetDays,
+      rota: activeRota,
+      existingTasks: existingTasks ?? [],
+    });
+  }, [expandedSchedule, dailyMinutes, todayKeyLocal, targetDays, activeRota, existingTasks]);
+
+  const rotaHorizonSummary = useMemo(() => {
+    const emptyCheck = scheduleGoalTasksWithRota({
+      tasks: [],
+      startDateKey: todayKeyLocal,
+      targetDays,
+      rota: activeRota,
+      existingTasks: existingTasks ?? [],
+    });
+    const estRequiredMin = activeFact && paceMath
+      ? Math.round(paceMath.remainingUnits * activeFact.typical_minutes_per_unit * 1.2)
+      : targetDays * dailyMinutes;
+    return {
+      shiftCounts: emptyCheck.shiftCounts,
+      totalAvailableMinutes: emptyCheck.totalAvailableMinutes,
+      estRequiredMin,
+    };
+  }, [todayKeyLocal, targetDays, activeRota, existingTasks, activeFact, paceMath, dailyMinutes]);
 
   const visibleClarifyQuestions = useMemo(() => {
     if (goalMode !== 'question_bank') return clarifyQuestions;
@@ -903,6 +992,7 @@ export const GoalPlannerModal: React.FC<GoalPlannerModalProps> = ({
         planProvenance: activeProvenance,
         alreadyCompleted,
         studyDaysPerWeek,
+        rotaContext: buildRotaSummaryForAI(activeRota, todayKeyLocal, targetDays),
         onPhaseChange: (phase) => setGenerationPhase(phase),
       });
 
@@ -989,11 +1079,11 @@ export const GoalPlannerModal: React.FC<GoalPlannerModalProps> = ({
     );
   };
 
-  const totalXpPreview = expandedSchedule.reduce(
+  const totalXpPreview = rotaPreviewSchedule.scheduled.reduce(
     (acc, q) => acc + DIFFICULTY_TABLE[q.difficulty].baseXp,
     0
   );
-  const totalMissPreview = expandedSchedule.reduce(
+  const totalMissPreview = rotaPreviewSchedule.scheduled.reduce(
     (acc, q) => acc + DIFFICULTY_TABLE[q.difficulty].penaltyXpLoss,
     0
   );
@@ -1006,15 +1096,29 @@ export const GoalPlannerModal: React.FC<GoalPlannerModalProps> = ({
       return;
     }
 
-    const validSteps: Array<{ title: string; difficulty: TaskDifficulty; dayOffset: number }> =
-      expandedSchedule.map((q) => ({
-        title: q.title,
-        difficulty: q.difficulty as TaskDifficulty,
-        dayOffset: q.dayOffset,
-      }));
+    // Save ONLY the deterministically verified scheduled items (overflow stays unscheduled, never forced over shifts/sleep/recovery)
+    const validSteps: Array<{
+      title: string;
+      difficulty: TaskDifficulty;
+      dayOffset: number;
+      estimatedMinutes?: number;
+      timeSlotLabel?: string;
+      placementReason?: string;
+    }> = rotaPreviewSchedule.scheduled.map((q) => ({
+      title: q.title,
+      difficulty: q.difficulty as TaskDifficulty,
+      dayOffset: q.dayOffset,
+      estimatedMinutes: q.estimatedMinutes,
+      ...(q.timeSlotLabel ? { timeSlotLabel: q.timeSlotLabel } : {}),
+      placementReason: q.placementReason,
+    }));
 
     if (validSteps.length === 0) {
-      setErrorMsg('Generate or add at least one quest before saving.');
+      setErrorMsg(
+        rotaPreviewSchedule.unscheduled.length > 0
+          ? 'No quests fit your saved shifts, sleep, and recovery before the deadline. Extend the deadline or edit your Shift Calendar first.'
+          : 'Generate or add at least one quest before saving.'
+      );
       return;
     }
 
@@ -1026,6 +1130,16 @@ export const GoalPlannerModal: React.FC<GoalPlannerModalProps> = ({
           title: trimmedTitle,
           category,
           targetDays,
+          ...(activeFact && activeFact.total_units > 0
+            ? {
+                unitLabel: activeFact.unit_name?.trim().slice(0, 32) || 'units',
+                targetUnits: Math.min(100000, Math.max(1, Math.round(activeFact.total_units * 100) / 100)),
+                completedUnits: Math.min(
+                  activeFact.total_units,
+                  Math.max(0, Math.round((alreadyCompleted || 0) * 100) / 100)
+                ),
+              }
+            : {}),
         },
         validSteps
       );
@@ -1139,8 +1253,18 @@ export const GoalPlannerModal: React.FC<GoalPlannerModalProps> = ({
             };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-black/75 backdrop-blur-sm p-0 md:p-4">
-      <div className="w-full max-w-2xl max-h-[92dvh] overflow-y-auto overscroll-contain system-panel-active rounded-t-3xl md:rounded-2xl p-5 sm:p-6 pb-safe-sheet space-y-5">
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={gentleFade}
+      className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-black/75 backdrop-blur-sm p-0 md:p-4"
+    >
+      <motion.div
+        initial={{ opacity: 0, y: 32, scale: 0.97 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={drawerSpring}
+        className="w-full max-w-2xl max-h-[92dvh] overflow-y-auto overscroll-contain system-panel-active rounded-t-3xl md:rounded-2xl p-5 sm:p-6 pb-safe-sheet space-y-5"
+      >
         <div
           className="md:hidden w-10 h-1 rounded-full bg-slate-700/80 mx-auto -mt-1.5 mb-1"
           aria-hidden="true"
@@ -1158,14 +1282,14 @@ export const GoalPlannerModal: React.FC<GoalPlannerModalProps> = ({
                   : 'Step 3 · Preview & Lock In Quests'}
             </p>
           </div>
-          <button
-            type="button"
+          <IconActionButton
+            kick="spin"
             onClick={handleClose}
             aria-label="Close goal modal"
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 transition-colors cursor-pointer"
+            className="min-w-[44px] min-h-[44px] rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800/60"
           >
             <X className="w-5 h-5" />
-          </button>
+          </IconActionButton>
         </div>
 
         {/* 3-Step Progress Bar */}
@@ -1934,6 +2058,48 @@ export const GoalPlannerModal: React.FC<GoalPlannerModalProps> = ({
                 </div>
               )}
 
+              {/* Compact Shift Rota Availability Summary */}
+              <div className="rounded-xl border border-slate-800 bg-slate-950/65 px-3.5 py-3 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5 font-mono">
+                    <CalendarDays className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                    <span className="text-slate-200 font-semibold">Saved Rota ({targetDays}d):</span>
+                    <span className="text-emerald-300">
+                      {rotaHorizonSummary.shiftCounts.off + rotaHorizonSummary.shiftCounts.leave} off
+                    </span>
+                    <span className="text-slate-600">·</span>
+                    <span className="text-rose-300">
+                      {rotaHorizonSummary.shiftCounts.call_24h + rotaHorizonSummary.shiftCounts.night} call/night
+                    </span>
+                    <span className="text-slate-600">·</span>
+                    <span className="text-amber-300">
+                      {rotaHorizonSummary.shiftCounts.post_call} post
+                    </span>
+                    <span className="text-slate-600">·</span>
+                    <span className="text-slate-400">
+                      {rotaHorizonSummary.shiftCounts.unknown} unknown
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-mono text-slate-400">
+                    Available: <strong className="text-sky-200">{Math.round(rotaHorizonSummary.totalAvailableMinutes)}m</strong> vs Est. Needed (incl. review):{' '}
+                    <strong className={rotaHorizonSummary.estRequiredMin > rotaHorizonSummary.totalAvailableMinutes ? 'text-amber-300' : 'text-emerald-300'}>
+                      {rotaHorizonSummary.estRequiredMin}m
+                    </strong>
+                    {rotaHorizonSummary.shiftCounts.unknown > 0 && ' · Blank days are NOT treated as off'}
+                  </p>
+                </div>
+                {onOpenShiftCalendar && (
+                  <button
+                    type="button"
+                    onClick={onOpenShiftCalendar}
+                    className="min-h-[38px] px-3 py-1.5 rounded-lg border border-sky-500/40 bg-sky-950/35 text-sky-200 text-xs font-medium hover:bg-sky-900/45 inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  >
+                    <CalendarDays className="w-3.5 h-3.5" />
+                    <span>Shift Calendar</span>
+                  </button>
+                )}
+              </div>
+
               {errorMsg && (
                 <div className="rounded-xl border border-rose-500/40 bg-rose-950/50 px-4 py-3 text-sm text-rose-200 space-y-2.5">
                   <p>{errorMsg}</p>
@@ -2125,14 +2291,84 @@ export const GoalPlannerModal: React.FC<GoalPlannerModalProps> = ({
 
               {renderHeavyLoadCard()}
 
+              {/* Deterministic Rota Fit Summary (Required vs Available + Visible Unscheduled Overflow) */}
+              <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-mono">
+                    <CalendarDays className="w-4 h-4 text-sky-400 shrink-0" />
+                    <span className="text-slate-100 font-semibold">Rota Fit Check</span>
+                    <span className="text-slate-400">
+                      Req <strong className="text-slate-100">{rotaPreviewSchedule.totalRequiredMinutes}m</strong> vs Avail{' '}
+                      <strong className={rotaPreviewSchedule.totalRequiredMinutes > rotaPreviewSchedule.totalAvailableMinutes ? 'text-amber-300' : 'text-emerald-300'}>
+                        {rotaPreviewSchedule.totalAvailableMinutes}m
+                      </strong>
+                    </span>
+                  </div>
+                  {onOpenShiftCalendar && (
+                    <button
+                      type="button"
+                      onClick={onOpenShiftCalendar}
+                      className="min-h-[32px] px-2.5 rounded-lg border border-slate-700 bg-slate-900/80 text-sky-300 hover:border-sky-400/50 text-[11px] font-mono inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <CalendarDays className="w-3 h-3" />
+                      <span>Edit Rota</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-mono text-slate-400">
+                  <span className="text-emerald-300">
+                    {rotaPreviewSchedule.shiftCounts.off + rotaPreviewSchedule.shiftCounts.leave} off/leave
+                  </span>
+                  <span>·</span>
+                  <span className="text-rose-300">
+                    {rotaPreviewSchedule.shiftCounts.call_24h} 24h-call
+                  </span>
+                  <span>·</span>
+                  <span className="text-amber-300">
+                    {rotaPreviewSchedule.shiftCounts.post_call} post-call
+                  </span>
+                  <span>·</span>
+                  <span className="text-slate-400">
+                    {rotaPreviewSchedule.shiftCounts.unknown} unknown (conservative)
+                  </span>
+                </div>
+
+                {rotaPreviewSchedule.unscheduled.length > 0 && (
+                  <div className="rounded-lg border border-rose-500/40 bg-rose-950/25 p-3 space-y-2">
+                    <div className="flex items-start gap-2 text-rose-200">
+                      <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-semibold">
+                          {rotaPreviewSchedule.unscheduled.length} quest(s) left unscheduled ({rotaPreviewSchedule.overflowMinutes}m overflow)
+                        </p>
+                        <p className="text-[11px] text-rose-200/85 mt-0.5">
+                          Nothing was scheduled over shifts, sleep, or recovery. Extend your deadline or paint confirmed Off days to fit overflow.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="max-h-28 overflow-y-auto divide-y divide-rose-900/50 text-[11px]">
+                      {rotaPreviewSchedule.unscheduled.map((item, idx) => (
+                        <div key={`overflow_${idx}`} className="py-1 flex items-center justify-between gap-2">
+                          <span className="text-rose-100 truncate">{item.title}</span>
+                          <span className="font-mono text-rose-300 shrink-0">
+                            {item.estimatedMinutes}m · {item.difficulty}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {steps.length > 0 && (
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium text-slate-200">
                         {expandAllDays
-                          ? `${targetDays}-Day Schedule (${studyDaysPerWeek}d/wk · ${expandedSchedule.length} quests)`
-                          : `Quest Sequence (${steps.length} quests${bossMilestone ? ' + Boss' : ''})`}
+                          ? `${targetDays}-Day Schedule (${rotaPreviewSchedule.scheduled.length} scheduled${rotaPreviewSchedule.unscheduled.length > 0 ? ` · ${rotaPreviewSchedule.unscheduled.length} overflow` : ''})`
+                          : `Quest Sequence (${rotaPreviewSchedule.scheduled.length} scheduled)`}
                       </span>
                       <button
                         type="button"
@@ -2154,7 +2390,7 @@ export const GoalPlannerModal: React.FC<GoalPlannerModalProps> = ({
                       const range = phaseRanges[phaseIdx];
                       const isExpanded = expandedPhaseIds.includes(step.id);
                       const phaseDailyItems = expandAllDays
-                        ? expandedSchedule.filter((q) => !q.isBoss && q.phaseIndex === phaseIdx)
+                        ? rotaPreviewSchedule.scheduled.filter((q) => !q.isBoss && q.phaseIndex === phaseIdx)
                         : [];
 
                       return (
@@ -2290,18 +2526,49 @@ export const GoalPlannerModal: React.FC<GoalPlannerModalProps> = ({
                           </div>
 
                           {expandAllDays && isExpanded && phaseDailyItems.length > 0 && (
-                            <div className="rounded-lg border border-slate-800/80 bg-slate-900/55 divide-y divide-slate-800/60 max-h-52 overflow-y-auto">
-                              {phaseDailyItems.map((daily, idx) => (
-                                <div
-                                  key={`${step.id}_day_${daily.dayOffset}_${idx}`}
-                                  className="px-3 py-1.5 flex items-center justify-between gap-3 text-xs"
-                                >
-                                  <span className="text-slate-200 truncate">{daily.title}</span>
-                                  <span className="font-mono tabular-nums text-slate-400 shrink-0">
-                                    {formatDayOptionLabel(daily.dayOffset)} · {daily.difficulty}
-                                  </span>
-                                </div>
-                              ))}
+                            <div className="rounded-lg border border-slate-800/80 bg-slate-900/55 divide-y divide-slate-800/60 max-h-60 overflow-y-auto">
+                              {phaseDailyItems.map((daily, idx) => {
+                                const shiftDef = resolveShiftDef(activeRota.settings, daily.shiftType);
+                                const shiftAccent = getShiftAccentStyles(shiftDef.color);
+                                return (
+                                  <div
+                                    key={`${step.id}_day_${daily.dayOffset}_${idx}`}
+                                    className="px-3 py-2 space-y-1 text-xs"
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <span className="text-slate-100 truncate min-w-0 flex-1">
+                                        {daily.title}
+                                      </span>
+                                      <div className="flex items-center gap-1.5 shrink-0 font-mono text-[10px]">
+                                        <span
+                                          className="px-1.5 py-0.5 rounded border"
+                                          style={shiftAccent.badgeStyle}
+                                        >
+                                          {shiftDef.shortLabel}
+                                        </span>
+                                        <span className="text-slate-300 tabular-nums">
+                                          {formatShortDateLabel(daily.scheduledDate, todayKeyLocal)}
+                                        </span>
+                                        {daily.timeSlotLabel && (
+                                          <span className="inline-flex items-center gap-0.5 text-sky-300">
+                                            <Clock className="w-2.5 h-2.5" />
+                                            {daily.timeSlotLabel}
+                                          </span>
+                                        )}
+                                        <span className="text-slate-400">
+                                          {daily.estimatedMinutes}m · {daily.difficulty}
+                                        </span>
+                                      </div>
+                                    </div>
+                                    <p className="text-[10px] text-slate-400 leading-snug">
+                                      {daily.placementReason}
+                                      {daily.reviewMinutes > 0
+                                        ? ` (${daily.doingMinutes}m doing + ${daily.reviewMinutes}m review)`
+                                        : ''}
+                                    </p>
+                                  </div>
+                                );
+                              })}
                             </div>
                           )}
                         </div>
@@ -2393,26 +2660,41 @@ export const GoalPlannerModal: React.FC<GoalPlannerModalProps> = ({
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-800/80">
-                <button
-                  type="button"
-                  onClick={handleClose}
-                  className="min-h-[44px] px-4 py-2 rounded-xl text-sm font-medium text-slate-300 hover:text-slate-100 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSaving}
-                  className="min-h-[44px] px-5 py-2 rounded-xl system-btn-primary font-semibold text-sm disabled:opacity-60 transition-all cursor-pointer"
-                >
-                  {isSaving ? 'Saving...' : 'Save Goal & Quests'}
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800/80">
+                <div className="text-[11px] font-mono text-slate-400">
+                  {rotaPreviewSchedule.unscheduled.length > 0 ? (
+                    <span className="text-amber-300">
+                      {rotaPreviewSchedule.scheduled.length} scheduled · {rotaPreviewSchedule.unscheduled.length} overflow left unscheduled
+                    </span>
+                  ) : (
+                    <span>{rotaPreviewSchedule.scheduled.length} quest(s) fit your rota</span>
+                  )}
+                </div>
+                <div className="flex items-center gap-3 ml-auto">
+                  <TactileButton
+                    onClick={handleClose}
+                    className="min-h-[44px] px-4 py-2 rounded-xl text-sm font-medium text-slate-300 hover:text-slate-100 cursor-pointer"
+                  >
+                    Cancel
+                  </TactileButton>
+                  <TactileButton
+                    lift
+                    type="submit"
+                    disabled={isSaving || rotaPreviewSchedule.scheduled.length === 0}
+                    className="min-h-[44px] px-5 py-2 rounded-xl system-btn-primary font-semibold text-sm disabled:opacity-60 transition-all cursor-pointer"
+                  >
+                    {isSaving
+                      ? 'Saving...'
+                      : rotaPreviewSchedule.unscheduled.length > 0
+                        ? `Save ${rotaPreviewSchedule.scheduled.length} Scheduled`
+                        : 'Save Goal & Quests'}
+                  </TactileButton>
+                </div>
               </div>
             </div>
           )}
         </form>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 };

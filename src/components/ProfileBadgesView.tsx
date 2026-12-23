@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { AnimatedModalShell, TactileButton } from './MotionPrimitives';
 import {
   Activity,
   AlertTriangle,
@@ -1530,65 +1531,62 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
       )}
 
       {/* Reset Progress Confirmation Modal */}
-      {resetModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="reset-progress-title"
-          className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-black/75 backdrop-blur-sm p-0 md:p-4"
-        >
-          <div className="w-full max-w-md max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-3xl md:rounded-2xl border border-rose-500/50 bg-[#080b18] p-5 sm:p-6 pb-safe-sheet shadow-[0_0_40px_-10px_rgba(244,63,94,0.45)] space-y-5">
-            <div className="md:hidden w-10 h-1 rounded-full bg-rose-400/30 mx-auto -mt-1.5 mb-1" aria-hidden="true" />
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/40 flex items-center justify-center shrink-0">
-                <AlertTriangle className="w-5 h-5 text-rose-400" />
-              </div>
-              <div className="space-y-1.5">
-                <h3
-                  id="reset-progress-title"
-                  className="font-display text-lg font-bold text-rose-300"
-                >
-                  Confirm Progress Reset
-                </h3>
-                <p className="text-sm text-slate-300 leading-relaxed">
-                  Are you sure you want to reset all progress? Your XP (0), Level (1), E-Rank status, streaks, unlocked titles, badges, goals, and quests will be erased and restored to starter defaults.
-                </p>
-                <p className="text-xs text-rose-300/90 font-medium">
-                  This action cannot be undone.
-                </p>
-              </div>
+      <AnimatedModalShell
+        open={resetModalOpen}
+        onClose={() => !resetting && setResetModalOpen(false)}
+        maxWidthClass="max-w-md"
+        ariaLabel="Confirm Progress Reset"
+      >
+        <div className="w-full max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-3xl md:rounded-2xl border border-rose-500/50 bg-[#080b18] p-5 sm:p-6 pb-safe-sheet shadow-[0_0_40px_-10px_rgba(244,63,94,0.45)] space-y-5">
+          <div className="md:hidden w-10 h-1 rounded-full bg-rose-400/30 mx-auto -mt-1.5 mb-1" aria-hidden="true" />
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/40 flex items-center justify-center shrink-0">
+              <AlertTriangle className="w-5 h-5 text-rose-400" />
             </div>
-
-            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 pt-1">
-              <button
-                type="button"
-                disabled={resetting}
-                onClick={() => setResetModalOpen(false)}
-                className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-700 bg-slate-900 text-slate-200 text-sm font-medium hover:border-slate-500 transition-colors cursor-pointer disabled:opacity-60"
+            <div className="space-y-1.5">
+              <h3
+                id="reset-progress-title"
+                className="font-display text-lg font-bold text-rose-300"
               >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={resetting}
-                onClick={async () => {
-                  setResetting(true);
-                  try {
-                    await onResetProgress();
-                    setResetModalOpen(false);
-                  } finally {
-                    setResetting(false);
-                  }
-                }}
-                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60 shadow-[0_0_20px_-6px_rgba(244,63,94,0.7)]"
-              >
-                <RotateCcw className="w-4 h-4 shrink-0" />
-                <span>{resetting ? 'Resetting...' : 'Yes, Reset Progress'}</span>
-              </button>
+                Confirm Progress Reset
+              </h3>
+              <p className="text-sm text-slate-300 leading-relaxed">
+                Are you sure you want to reset all progress? Your XP (0), Level (1), E-Rank status, streaks, unlocked titles, badges, goals, and quests will be erased and restored to starter defaults.
+              </p>
+              <p className="text-xs text-rose-300/90 font-medium">
+                This action cannot be undone.
+              </p>
             </div>
           </div>
+
+          <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 pt-1">
+            <TactileButton
+              disabled={resetting}
+              onClick={() => setResetModalOpen(false)}
+              className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-700 bg-slate-900 text-slate-200 text-sm font-medium hover:border-slate-500 transition-colors cursor-pointer disabled:opacity-60"
+            >
+              Cancel
+            </TactileButton>
+            <TactileButton
+              lift
+              disabled={resetting}
+              onClick={async () => {
+                setResetting(true);
+                try {
+                  await onResetProgress();
+                  setResetModalOpen(false);
+                } finally {
+                  setResetting(false);
+                }
+              }}
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60 shadow-[0_0_20px_-6px_rgba(244,63,94,0.7)]"
+            >
+              <RotateCcw className="w-4 h-4 shrink-0" />
+              <span>{resetting ? 'Resetting...' : 'Yes, Reset Progress'}</span>
+            </TactileButton>
+          </div>
         </div>
-      )}
+      </AnimatedModalShell>
     </div>
   );
 };

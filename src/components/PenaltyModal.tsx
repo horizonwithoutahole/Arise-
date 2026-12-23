@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { PENALTY_DIMENSION_TASKS, PenaltyState } from '../lib/systemEngine';
 import { BriefingResultPayload, PenaltyTaskResultPayload } from '../lib/aiClient';
+import { AnimatedModalShell, IconActionButton } from './MotionPrimitives';
 
 type DimensionOptionTab = 'system' | 'fixed' | 'partner';
 
@@ -84,16 +85,14 @@ export const PenaltyModal: React.FC<PenaltyModalProps> = ({
     }
   }, [open, penalty?.dimensionSystemTask, penalty?.dimensionPartnerTask]);
 
-  if (!open || !penalty) return null;
-
-  const isChoiceMode = penalty.mode === 'choice';
-  const isDimensionMode = penalty.mode === 'dimension';
-  const xpAtStake = penalty.pendingPenaltyXp ?? penalty.xpDeducted ?? 150;
+  const isChoiceMode = penalty?.mode === 'choice';
+  const isDimensionMode = penalty?.mode === 'dimension';
+  const xpAtStake = penalty?.pendingPenaltyXp ?? penalty?.xpDeducted ?? 150;
   const actualDeduction = Math.min(currentXp, xpAtStake);
-  const systemTask = penalty.dimensionSystemTask ?? null;
-  const drawnPartnerTask = penalty.dimensionPartnerTask ?? null;
+  const systemTask = penalty?.dimensionSystemTask ?? null;
+  const drawnPartnerTask = penalty?.dimensionPartnerTask ?? null;
   const missedRanksLabel =
-    penalty.missedRanks && penalty.missedRanks.length > 0
+    penalty?.missedRanks && penalty.missedRanks.length > 0
       ? penalty.missedRanks.join(', ')
       : 'Mixed Ranks';
   const timerUrgent = dimensionSecondsLeft <= 300;
@@ -162,8 +161,14 @@ export const PenaltyModal: React.FC<PenaltyModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-black/80 backdrop-blur-sm p-0 md:p-4">
-      <div className="w-full max-w-2xl max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-3xl md:rounded-2xl border border-rose-500/50 bg-[#090B16] shadow-[0_0_40px_-10px_rgba(244,63,94,0.5)] p-5 sm:p-6 pb-safe-sheet space-y-5">
+    <AnimatedModalShell
+      open={open && Boolean(penalty)}
+      onClose={onClose}
+      maxWidthClass="max-w-2xl"
+      ariaLabel="System Penalty Judgment"
+    >
+      {penalty && (
+      <div className="w-full max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-3xl md:rounded-2xl border border-rose-500/50 bg-[#090B16] shadow-[0_0_40px_-10px_rgba(244,63,94,0.5)] p-5 sm:p-6 pb-safe-sheet space-y-5">
         <div className="md:hidden w-10 h-1 rounded-full bg-rose-400/30 mx-auto -mt-1.5 mb-1" aria-hidden="true" />
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-start gap-3">
@@ -187,14 +192,14 @@ export const PenaltyModal: React.FC<PenaltyModalProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
+          <IconActionButton
+            kick="spin"
             onClick={onClose}
             aria-label="Close penalty modal"
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-100 cursor-pointer shrink-0"
+            className="min-w-[44px] min-h-[44px] rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800/50 shrink-0"
           >
             <X className="w-5 h-5" />
-          </button>
+          </IconActionButton>
         </div>
 
         <div className="rounded-xl border border-rose-500/30 bg-slate-950/70 p-3.5 space-y-2">
@@ -560,6 +565,7 @@ export const PenaltyModal: React.FC<PenaltyModalProps> = ({
           </div>
         )}
       </div>
-    </div>
+      )}
+    </AnimatedModalShell>
   );
 };
