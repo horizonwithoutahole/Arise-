@@ -115,14 +115,14 @@ export const CalendarDayDrawer: React.FC<CalendarDayDrawerProps> = ({
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4 space-y-5">
         {/* Assigned Shift Hero Strip */}
         <div
-          className="rounded-2xl border p-4 space-y-3"
+          className="rounded-xl border p-4 space-y-3"
           style={accent.cellStyle}
         >
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               {!shiftDef.isUnknown && shiftDef.icon && shiftDef.icon !== 'none' ? (
                 <span
-                  className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                  className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
                   style={accent.pillStyle}
                 >
                   <ShiftIcon iconId={shiftDef.icon} className="w-4.5 h-4.5" />
@@ -136,12 +136,12 @@ export const CalendarDayDrawer: React.FC<CalendarDayDrawerProps> = ({
                     {shiftDef.label}
                   </span>
                   {crosses && (
-                    <span className="px-1.5 py-0.5 rounded bg-violet-500/20 border border-violet-400/40 text-[10px] font-mono text-violet-200">
+                    <span className="px-1.5 py-0.5 rounded bg-violet-500/20 border border-violet-400/35 text-[10px] font-mono text-violet-200">
                       +1d overnight
                     </span>
                   )}
                   {shiftDef.lightReviewOnly && (
-                    <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-[10px] font-mono text-amber-200">
+                    <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/35 text-[10px] font-mono text-amber-200">
                       Light review
                     </span>
                   )}

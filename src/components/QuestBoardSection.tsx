@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   CheckCircle2,
@@ -12,7 +12,7 @@ import {
   Scissors,
   Target,
   Trash2,
-  XCircle,
+  X,
 } from 'lucide-react';
 import {
   ATTRIBUTE_DEFINITIONS,
@@ -73,6 +73,233 @@ const RANK_TEXT_COLOR: Record<TaskDifficulty, string> = {
   B: 'text-indigo-300',
   A: 'text-purple-300',
   S: 'text-amber-300',
+};
+
+const HOLD_MISS_DURATION_MS = 750;
+const RING_RADIUS = 12;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+interface HoldToMissCircleProps {
+  taskTitle: string;
+  penaltyXp: number;
+  onConfirm: () => void;
+}
+
+const HoldToMissCircle: React.FC<HoldToMissCircleProps> = ({
+  taskTitle,
+  penaltyXp,
+  onConfirm,
+}) => {
+  const [progress, setProgress] = useState(0);
+  const [holding, setHolding] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
+  const [showHint, setShowHint] = useState(false);
+
+  const rafRef = useRef<number | null>(null);
+  const startedAtRef = useRef<number>(0);
+  const activeRef = useRef<boolean>(false);
+  const confirmedRef = useRef<boolean>(false);
+  const confirmTimerRef = useRef<number | null>(null);
+  const hintTimerRef = useRef<number | null>(null);
+  const onConfirmRef = useRef(onConfirm);
+
+  useEffect(() => {
+    onConfirmRef.current = onConfirm;
+  }, [onConfirm]);
+
+  const stopLoop = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopLoop();
+      if (confirmTimerRef.current !== null) window.clearTimeout(confirmTimerRef.current);
+      if (hintTimerRef.current !== null) window.clearTimeout(hintTimerRef.current);
+    };
+  }, [stopLoop]);
+
+  const cancelHold = useCallback(
+    (allowHint = true) => {
+      if (confirmedRef.current) return;
+      const elapsed = performance.now() - startedAtRef.current;
+      const wasHolding = activeRef.current;
+      activeRef.current = false;
+      setHolding(false);
+      stopLoop();
+      setProgress(0);
+
+      if (wasHolding && allowHint && elapsed < HOLD_MISS_DURATION_MS) {
+        setShowHint(true);
+        if (hintTimerRef.current !== null) window.clearTimeout(hintTimerRef.current);
+        hintTimerRef.current = window.setTimeout(() => {
+          setShowHint(false);
+          hintTimerRef.current = null;
+        }, 1300);
+      }
+    },
+    [stopLoop]
+  );
+
+  const startHold = useCallback(() => {
+    if (confirmedRef.current || activeRef.current) return;
+    activeRef.current = true;
+    setHolding(true);
+    setShowHint(false);
+    if (hintTimerRef.current !== null) {
+      window.clearTimeout(hintTimerRef.current);
+      hintTimerRef.current = null;
+    }
+    startedAtRef.current = performance.now();
+
+    const tick = (now: number) => {
+      if (!activeRef.current) return;
+      const ratio = Math.min(1, (now - startedAtRef.current) / HOLD_MISS_DURATION_MS);
+      setProgress(ratio);
+
+      if (ratio >= 1) {
+        activeRef.current = false;
+        confirmedRef.current = true;
+        setHolding(false);
+        setConfirmed(true);
+        stopLoop();
+        try {
+          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+            navigator.vibrate(24);
+          }
+        } catch {
+          // Ignore vibration errors on unsupported browsers
+        }
+        confirmTimerRef.current = window.setTimeout(() => {
+          confirmTimerRef.current = null;
+          onConfirmRef.current();
+          // Reset state in case the task stays mounted (e.g. confirm dialog or undo)
+          confirmedRef.current = false;
+          setConfirmed(false);
+          setProgress(0);
+        }, 180);
+        return;
+      }
+
+      rafRef.current = requestAnimationFrame(tick);
+    };
+
+    rafRef.current = requestAnimationFrame(tick);
+  }, [stopLoop]);
+
+  const dashOffset = RING_CIRCUMFERENCE * (1 - progress);
+  const label = `Hold to mark ${taskTitle} missed (-${penaltyXp} XP)`;
+
+  return (
+    <div className="relative shrink-0 flex items-center justify-center">
+      <AnimatePresence>
+        {(showHint || holding) && !confirmed && (
+          <motion.span
+            key="hold-miss-hint"
+            initial={{ opacity: 0, x: 6, scale: 0.94 }}
+            animate={{ opacity: 1, x: 0, scale: 1 }}
+            exit={{ opacity: 0, x: 4, scale: 0.94 }}
+            transition={{ duration: 0.14 }}
+            className="pointer-events-none absolute right-8 top-1/2 -translate-y-1/2 whitespace-nowrap rounded-md border border-rose-400/40 bg-[#14050b]/95 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-200 shadow-[0_6px_16px_-4px_rgba(0,0,0,0.85)] z-20"
+          >
+            {holding ? 'Keep holding...' : 'Hold to miss'}
+          </motion.span>
+        )}
+      </AnimatePresence>
+
+      <motion.button
+        type="button"
+        onPointerDown={(e) => {
+          if (e.pointerType === 'mouse' && e.button !== 0) return;
+          startHold();
+        }}
+        onPointerUp={() => cancelHold(true)}
+        onPointerLeave={() => cancelHold(false)}
+        onPointerCancel={() => cancelHold(false)}
+        onContextMenu={(e) => e.preventDefault()}
+        onKeyDown={(e) => {
+          if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
+            e.preventDefault();
+            startHold();
+          }
+        }}
+        onKeyUp={(e) => {
+          if (e.key === ' ' || e.key === 'Enter') {
+            cancelHold(true);
+          }
+        }}
+        onBlur={() => cancelHold(false)}
+        animate={
+          confirmed
+            ? { scale: [1, 1.2, 1] }
+            : holding
+              ? { scale: 0.92 }
+              : { scale: 1 }
+        }
+        transition={{ duration: confirmed ? 0.2 : 0.12, ease: [0.22, 1, 0.36, 1] }}
+        aria-label={label}
+        title={`Hold to mark missed (-${penaltyXp} XP)`}
+        className="relative w-9 h-9 -m-1.5 rounded-full flex items-center justify-center touch-none select-none cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/70"
+      >
+        <span
+          style={{
+            boxShadow:
+              holding || confirmed
+                ? '0 0 18px -2px rgba(244, 63, 94, 0.78)'
+                : undefined,
+          }}
+          className={`relative w-6 h-6 rounded-full flex items-center justify-center transition-colors ${
+            confirmed
+              ? 'bg-rose-500 border-[1.5px] border-rose-300'
+              : 'border-[1.5px] border-rose-500/75 bg-rose-950/20 hover:border-rose-400 hover:bg-rose-500/12'
+          }`}
+        >
+          {/* Radial liquid fill expanding from center */}
+          <span
+            aria-hidden="true"
+            style={{
+              transform: `scale(${confirmed ? 1 : progress})`,
+              opacity: confirmed ? 1 : 0.18 + progress * 0.82,
+            }}
+            className="absolute inset-0 rounded-full bg-rose-500 pointer-events-none"
+          />
+
+          {/* Subtle center X icon */}
+          <X
+            strokeWidth={confirmed ? 2.6 : 2}
+            className={`relative z-10 w-3 h-3 transition-colors pointer-events-none ${
+              confirmed || progress > 0.55
+                ? 'text-white'
+                : 'text-rose-400/80'
+            }`}
+          />
+        </span>
+
+        {/* Outer SVG clockwise charge ring mathematically centered on button */}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 28 28"
+          className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[28px] h-[28px] -rotate-90 pointer-events-none"
+        >
+          <circle
+            cx="14"
+            cy="14"
+            r={RING_RADIUS}
+            fill="none"
+            stroke="rgba(251, 113, 133, 0.98)"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeDasharray={RING_CIRCUMFERENCE}
+            strokeDashoffset={confirmed ? 0 : dashOffset}
+            style={{ opacity: progress > 0 || confirmed ? 1 : 0 }}
+          />
+        </svg>
+      </motion.button>
+    </div>
+  );
 };
 
 export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
@@ -146,35 +373,24 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, x: 16, transition: { duration: 0.14 } }}
         transition={{ duration: 0.16, ease: 'easeOut' }}
-        className="group relative px-3.5 py-2.5 sm:px-4 sm:py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 transition-colors hover:bg-sky-500/[0.06]"
+        className="group relative px-4 py-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3 transition-colors hover:bg-slate-800/35"
       >
-        <span
-          aria-hidden="true"
-          className={`absolute left-0 top-2 bottom-2 w-[2px] rounded-full opacity-0 group-hover:opacity-100 transition-opacity ${
-            isHabit
-              ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]'
-              : isMain
-                ? 'bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.85)]'
-                : 'bg-violet-400 shadow-[0_0_8px_rgba(167,139,250,0.85)]'
-          }`}
-        />
-
         <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
           <motion.button
             type="button"
-            whileHover={{ scale: 1.08 }}
-            whileTap={{ scale: 0.88 }}
+            whileTap={{ scale: 0.9 }}
+            transition={{ duration: 0.12 }}
             onClick={() => onCompleteTask(task)}
             aria-label={`Complete ${task.title}`}
-            className={`mt-0.5 sm:mt-0 w-7 h-7 min-w-[28px] rounded-full border-2 flex items-center justify-center shrink-0 transition-all cursor-pointer ${
+            className={`mt-0.5 sm:mt-0 w-6 h-6 min-w-[24px] rounded-full border-[1.5px] flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
               isHabit
-                ? 'border-emerald-400/75 bg-emerald-500/10 text-emerald-300 hover:border-emerald-300 hover:bg-emerald-400/20 hover:shadow-[0_0_14px_rgba(52,211,153,0.65)]'
+                ? 'border-emerald-400/70 text-emerald-300 hover:bg-emerald-500/15'
                 : isMain
-                  ? 'border-sky-400/70 bg-sky-500/8 text-sky-300 hover:border-sky-300 hover:bg-sky-400/20 hover:shadow-[0_0_14px_rgba(56,189,248,0.65)]'
-                  : 'border-violet-400/70 bg-violet-500/8 text-violet-300 hover:border-violet-300 hover:bg-violet-400/20 hover:shadow-[0_0_14px_rgba(167,139,250,0.65)]'
+                  ? 'border-sky-400/70 text-sky-300 hover:bg-sky-500/15'
+                  : 'border-violet-400/70 text-violet-300 hover:bg-violet-500/15'
             }`}
           >
-            <span className="w-2 h-2 rounded-full bg-current opacity-0 group-hover:opacity-65 transition-opacity" />
+            <span className="w-1.5 h-1.5 rounded-full bg-current opacity-0 group-hover:opacity-70 transition-opacity" />
           </motion.button>
 
           <div className="min-w-0 flex-1 space-y-0.5">
@@ -229,9 +445,18 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
               )}
             </div>
           </div>
+
+          {/* Mobile right-side symmetrical red Hold-to-Miss circle */}
+          <div className="sm:hidden mt-0.5 pl-1 shrink-0">
+            <HoldToMissCircle
+              taskTitle={task.title}
+              penaltyXp={DIFFICULTY_TABLE[task.difficulty].penaltyXpLoss}
+              onConfirm={() => onMarkTaskMissed(task)}
+            />
+          </div>
         </div>
 
-        <div className="flex items-center justify-end gap-0.5 pl-10 sm:pl-0 shrink-0">
+        <div className="flex items-center justify-end gap-0.5 pl-9 sm:pl-0 shrink-0">
           <IconActionButton
             kick="up"
             onClick={() => onTogglePinTask(task)}
@@ -257,15 +482,6 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
           </IconActionButton>
           <IconActionButton
             kick="tilt"
-            onClick={() => onMarkTaskMissed(task)}
-            aria-label={`Mark ${task.title} missed`}
-            title={`Mark missed (-${DIFFICULTY_TABLE[task.difficulty].penaltyXpLoss} XP)`}
-            className="min-w-[36px] min-h-[36px] rounded-lg text-slate-500 hover:text-amber-300 hover:bg-amber-500/12"
-          >
-            <XCircle className="w-3.5 h-3.5" />
-          </IconActionButton>
-          <IconActionButton
-            kick="tilt"
             onClick={() => onDeleteTask(task.id)}
             aria-label={`Delete ${task.title}`}
             title="Delete quest"
@@ -273,6 +489,15 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
           >
             <Trash2 className="w-3.5 h-3.5" />
           </IconActionButton>
+
+          {/* Desktop outermost right-side red Hold-to-Miss circle */}
+          <div className="hidden sm:flex items-center pl-2 ml-1 border-l border-slate-800/70">
+            <HoldToMissCircle
+              taskTitle={task.title}
+              penaltyXp={DIFFICULTY_TABLE[task.difficulty].penaltyXpLoss}
+              onConfirm={() => onMarkTaskMissed(task)}
+            />
+          </div>
         </div>
       </motion.div>
     );
@@ -389,9 +614,9 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
                   </TactileButton>
                   <TactileButton
                     onClick={() => onChangeQuickQuestType('side')}
-                    className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                    className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                       quickQuestType === 'side'
-                        ? 'bg-violet-500 text-slate-950 shadow-[0_0_16px_-4px_rgba(168,85,247,0.7)]'
+                        ? 'bg-violet-500/90 text-slate-950'
                         : 'text-slate-400 hover:text-slate-100'
                     }`}
                   >
@@ -495,13 +720,13 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
         <div className="space-y-4">
           {showMain && (regularMainQuests.length > 0 || filterMode === 'main') && (
             <div className="command-card rounded-2xl overflow-hidden">
-              <div className="px-4 py-2.5 border-b border-slate-800/80 flex items-center justify-between gap-2 bg-[#080f1f]/75">
+              <div className="px-4 py-2.5 border-b border-slate-800/75 flex items-center justify-between gap-2 bg-[#090f1d]">
                 <div className="flex items-center gap-2">
                   <Target className="w-3.5 h-3.5 text-sky-400" />
-                  <h3 className="text-xs font-semibold tracking-wide text-slate-200 uppercase">
-                    Main Quests
+                  <h3 className="text-xs font-medium text-slate-200">
+                    Main quests
                   </h3>
-                  <span className="font-mono text-[11px] tabular-nums text-sky-300">
+                  <span className="font-mono text-[11px] tabular-nums text-slate-400">
                     {regularMainQuests.length}
                   </span>
                 </div>
@@ -529,13 +754,13 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
 
           {showSide && (regularSideQuests.length > 0 || filterMode === 'side') && (
             <div className="command-card rounded-2xl overflow-hidden">
-              <div className="px-4 py-2.5 border-b border-slate-800/80 flex items-center justify-between gap-2 bg-[#080f1f]/75">
+              <div className="px-4 py-2.5 border-b border-slate-800/75 flex items-center justify-between gap-2 bg-[#090f1d]">
                 <div className="flex items-center gap-2">
                   <Compass className="w-3.5 h-3.5 text-violet-400" />
-                  <h3 className="text-xs font-semibold tracking-wide text-slate-200 uppercase">
-                    Side Quests
+                  <h3 className="text-xs font-medium text-slate-200">
+                    Side quests
                   </h3>
-                  <span className="font-mono text-[11px] tabular-nums text-violet-300">
+                  <span className="font-mono text-[11px] tabular-nums text-slate-400">
                     {regularSideQuests.length}
                   </span>
                 </div>
@@ -555,14 +780,14 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
           )}
 
           {showHabit && (pendingHabitQuests.length > 0 || filterMode === 'habit') && (
-            <div className="command-card rounded-2xl overflow-hidden border-emerald-500/20">
-              <div className="px-4 py-2.5 border-b border-slate-800/80 flex items-center justify-between gap-2 bg-[#07151b]/75">
+            <div className="command-card rounded-2xl overflow-hidden">
+              <div className="px-4 py-2.5 border-b border-slate-800/75 flex items-center justify-between gap-2 bg-[#090f1d]">
                 <div className="flex items-center gap-2">
                   <Repeat className="w-3.5 h-3.5 text-emerald-400" />
-                  <h3 className="text-xs font-semibold tracking-wide text-emerald-100 uppercase">
-                    Daily Habits
+                  <h3 className="text-xs font-medium text-slate-200">
+                    Daily habits
                   </h3>
-                  <span className="font-mono text-[11px] tabular-nums text-emerald-300">
+                  <span className="font-mono text-[11px] tabular-nums text-slate-400">
                     {pendingHabitQuests.length}
                   </span>
                 </div>

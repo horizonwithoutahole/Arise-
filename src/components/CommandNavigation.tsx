@@ -49,6 +49,8 @@ export const SIDEBAR_NAV_ITEMS: NavItemConfig[] = [
 const MOBILE_PRIMARY_IDS: CommandTab[] = ['hunter', 'quests', 'calendar', 'habits'];
 const MOBILE_MORE_IDS: CommandTab[] = ['goals', 'rewards', 'profile'];
 
+export const SIDEBAR_SPRING = { type: 'spring' as const, stiffness: 360, damping: 36, mass: 0.9 };
+
 interface CommandNavigationProps {
   activeTab: CommandTab;
   onSelectTab: (tab: CommandTab) => void;
@@ -61,29 +63,24 @@ interface CommandNavigationProps {
   hasPenaltyAlert: boolean;
   autoCollapse?: boolean;
   onToggleAutoCollapse?: () => void;
+  onExpandedChange?: (expanded: boolean) => void;
+  mobileTopBarRight?: React.ReactNode;
 }
 
 const AriseLogoMark: React.FC<{ size?: 'sm' | 'md' }> = ({ size = 'md' }) => (
-  <motion.div
-    whileHover={{ scale: 1.06, rotate: 2 }}
-    whileTap={{ scale: 0.94 }}
-    transition={snappySpring}
+  <div
     className={cn(
-      'relative shrink-0 rounded-xl overflow-hidden border border-sky-400/35 bg-[#050d1a] shadow-[0_0_16px_-4px_rgba(56,189,248,0.45)]',
+      'relative shrink-0 rounded-lg overflow-hidden border border-slate-700/80 bg-[#050d1a]',
       size === 'sm' ? 'w-8 h-8' : 'w-9 h-9'
     )}
   >
     <img
       src={ariseCrestImg}
-      alt="ARISE Shadow Monarch crest"
+      alt="ARISE crest"
       className="w-full h-full object-cover select-none pointer-events-none"
       draggable={false}
     />
-    <span
-      aria-hidden="true"
-      className="absolute inset-0 rounded-xl ring-1 ring-inset ring-violet-400/20 pointer-events-none"
-    />
-  </motion.div>
+  </div>
 );
 
 export const CommandNavigation: React.FC<CommandNavigationProps> = ({
@@ -98,13 +95,18 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
   hasPenaltyAlert,
   autoCollapse = false,
   onToggleAutoCollapse,
+  onExpandedChange,
+  mobileTopBarRight,
 }) => {
   const [moreOpen, setMoreOpen] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
   const [isFocusWithin, setIsFocusWithin] = useState(false);
 
   const isExpanded = !autoCollapse || isHovered || isFocusWithin;
-  const isFloatingOverlay = autoCollapse && isExpanded;
+
+  React.useEffect(() => {
+    onExpandedChange?.(isExpanded);
+  }, [isExpanded, onExpandedChange]);
 
   const isMoreTabActive = MOBILE_MORE_IDS.includes(activeTab);
   const mobilePrimaryItems = MOBILE_PRIMARY_IDS.map(
@@ -125,7 +127,7 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
         aria-label="Command Navigation"
         initial={false}
         animate={{ width: isExpanded ? 240 : 72 }}
-        transition={{ type: 'spring', stiffness: 420, damping: 36, mass: 0.85 }}
+        transition={SIDEBAR_SPRING}
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => setIsHovered(false)}
         onFocus={() => setIsFocusWithin(true)}
@@ -134,24 +136,19 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
             setIsFocusWithin(false);
           }
         }}
-        className={cn(
-          'hidden md:flex flex-col fixed inset-y-0 left-0 z-40 bg-[#060a14]/95 backdrop-blur-xl border-r select-none overflow-hidden transition-[border-color,box-shadow] duration-200',
-          isFloatingOverlay
-            ? 'border-sky-400/30 shadow-[20px_0_50px_-14px_rgba(0,0,0,0.88)]'
-            : 'border-slate-800/80'
-        )}
+        className="hidden md:flex flex-col fixed inset-y-0 left-0 z-40 bg-[#060a14] border-r border-slate-800/70 select-none overflow-hidden"
       >
         {/* Brand Header */}
         <div
           className={cn(
-            'pt-5 pb-4 flex items-center border-b border-slate-800/65 shrink-0 transition-[padding] duration-200',
-            isExpanded ? 'px-4.5' : 'px-[18px]'
+            'pt-5 pb-4 flex items-center border-b border-slate-800/60 shrink-0 transition-[padding] duration-200',
+            isExpanded ? 'px-4' : 'px-[18px]'
           )}
         >
           <button
             type="button"
             onClick={() => handleSelect('hunter')}
-            title="ARISE Command"
+            title="ARISE"
             className="flex items-center gap-3 text-left group cursor-pointer focus:outline-none min-w-0"
           >
             <AriseLogoMark />
@@ -159,16 +156,16 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
               initial={false}
               animate={{
                 opacity: isExpanded ? 1 : 0,
-                x: isExpanded ? 0 : -8,
+                x: isExpanded ? 0 : -6,
               }}
               transition={gentleFade}
               className={cn('min-w-0 whitespace-nowrap overflow-hidden', !isExpanded && 'pointer-events-none')}
             >
-              <div className="font-display text-lg font-bold tracking-[0.14em] text-slate-100 leading-none group-hover:text-sky-200 transition-colors">
+              <div className="font-display text-base font-semibold tracking-wide text-slate-100 leading-none group-hover:text-white transition-colors">
                 ARISE
               </div>
-              <div className="text-[11px] font-mono tracking-[0.18em] text-sky-400/85 uppercase mt-1">
-                Command
+              <div className="text-[11px] font-mono text-slate-400 mt-1">
+                System
               </div>
             </motion.div>
           </button>
@@ -191,39 +188,36 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
                 type="button"
                 onClick={() => handleSelect(id)}
                 title={!isExpanded ? label : undefined}
-                whileHover={{ x: isExpanded ? 3 : 0, scale: isExpanded ? 1 : 1.04 }}
-                whileTap={{ scale: 0.96 }}
-                transition={snappySpring}
+                whileTap={{ scale: 0.98 }}
+                transition={{ duration: 0.12, ease: [0.22, 1, 0.36, 1] }}
                 aria-current={active ? 'page' : undefined}
                 className={cn(
-                  'relative w-full min-h-[44px] py-2.5 rounded-xl flex items-center text-sm font-medium transition-colors cursor-pointer group/nav',
-                  isExpanded ? 'px-3.5 justify-between gap-3' : 'px-0 justify-center',
+                  'relative w-full min-h-[40px] py-2 rounded-lg flex items-center text-sm font-medium transition-colors cursor-pointer group/nav',
+                  isExpanded ? 'px-3 justify-between gap-2.5' : 'px-0 justify-center',
                   active
-                    ? 'text-sky-100'
-                    : 'text-slate-400 hover:text-slate-100 hover:bg-slate-900/65'
+                    ? 'text-slate-50'
+                    : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/45'
                 )}
               >
                 {active && (
                   <motion.span
                     layoutId="desktop-sidebar-active"
                     transition={tabSlideSpring}
-                    className="absolute inset-0 rounded-xl bg-gradient-to-r from-sky-500/20 via-sky-500/11 to-violet-500/10 border border-sky-400/35 shadow-[0_0_24px_-10px_rgba(56,189,248,0.5)]"
+                    className="absolute inset-0 rounded-lg bg-slate-800/80 border border-slate-700/70"
                     aria-hidden="true"
-                  >
-                    <span className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-gradient-to-b from-sky-300 via-sky-400 to-violet-400 shadow-[0_0_10px_rgba(56,189,248,0.85)]" />
-                  </motion.span>
+                  />
                 )}
 
                 <span
                   className={cn(
                     'relative z-10 flex items-center min-w-0',
-                    isExpanded ? 'gap-3' : 'justify-center'
+                    isExpanded ? 'gap-2.5' : 'justify-center'
                   )}
                 >
                   <Icon
                     className={cn(
-                      'w-[18px] h-[18px] shrink-0 transition-transform duration-150 group-hover/nav:scale-110',
-                      active ? 'text-sky-300' : 'text-slate-400 group-hover/nav:text-sky-200'
+                      'w-[17px] h-[17px] shrink-0 transition-colors duration-150',
+                      active ? 'text-sky-300' : 'text-slate-400 group-hover/nav:text-slate-200'
                     )}
                   />
                   {isExpanded && (
@@ -242,10 +236,8 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
                 {!isExpanded && (showCount !== null || (id === 'hunter' && hasPenaltyAlert)) && (
                   <span
                     className={cn(
-                      'absolute top-2 right-2.5 z-10 w-2 h-2 rounded-full',
-                      id === 'hunter' && hasPenaltyAlert
-                        ? 'bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.9)]'
-                        : 'bg-sky-400 shadow-[0_0_6px_rgba(56,189,248,0.8)]'
+                      'absolute top-2 right-2.5 z-10 w-1.5 h-1.5 rounded-full',
+                      id === 'hunter' && hasPenaltyAlert ? 'bg-rose-400' : 'bg-sky-400'
                     )}
                     aria-hidden="true"
                   />
@@ -255,14 +247,14 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
                   <span
                     className={cn(
                       'relative z-10 font-mono text-[11px] tabular-nums shrink-0',
-                      active ? 'text-sky-200 font-semibold' : 'text-slate-500'
+                      active ? 'text-slate-200 font-medium' : 'text-slate-500'
                     )}
                   >
                     {showCount}
                   </span>
                 ) : isExpanded && id === 'hunter' && hasPenaltyAlert ? (
                   <span
-                    className="relative z-10 w-2 h-2 rounded-full bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.9)] shrink-0"
+                    className="relative z-10 w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0"
                     aria-label="Penalty alert"
                   />
                 ) : null}
@@ -380,17 +372,7 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
               ARISE
             </span>
           </button>
-
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.94 }}
-            transition={snappySpring}
-            onClick={onOpenNewGoal}
-            className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg system-btn-primary text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>New Goal</span>
-          </motion.button>
+          {mobileTopBarRight}
         </div>
       </header>
 
@@ -419,13 +401,13 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
                   <motion.span
                     layoutId="mobile-bottom-indicator"
                     transition={tabSlideSpring}
-                    className="absolute top-0 inset-x-3 h-[2px] rounded-full bg-gradient-to-r from-sky-400 to-violet-400 shadow-[0_0_10px_rgba(56,189,248,0.85)]"
+                    className="absolute top-0 inset-x-4 h-[2px] rounded-full bg-sky-400"
                     aria-hidden="true"
                   />
                 )}
                 <motion.span
-                  animate={{ y: active ? -1 : 0, scale: active ? 1.06 : 1 }}
-                  transition={snappySpring}
+                  animate={{ y: active ? -1 : 0 }}
+                  transition={{ duration: 0.14 }}
                 >
                   <Icon className="w-5 h-5" />
                 </motion.span>
@@ -436,8 +418,8 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
 
           <motion.button
             type="button"
-            whileTap={{ scale: 0.88 }}
-            transition={snappySpring}
+            whileTap={{ scale: 0.92 }}
+            transition={{ duration: 0.12 }}
             onClick={() => setMoreOpen((prev) => !prev)}
             aria-expanded={moreOpen}
             aria-label="More navigation options"
@@ -450,7 +432,7 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
               <motion.span
                 layoutId="mobile-bottom-indicator"
                 transition={tabSlideSpring}
-                className="absolute top-0 inset-x-3 h-[2px] rounded-full bg-gradient-to-r from-sky-400 to-violet-400 shadow-[0_0_10px_rgba(56,189,248,0.85)]"
+                className="absolute top-0 inset-x-4 h-[2px] rounded-full bg-sky-400"
                 aria-hidden="true"
               />
             )}

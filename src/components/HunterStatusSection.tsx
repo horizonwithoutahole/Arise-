@@ -132,14 +132,11 @@ export const FullHunterCard: React.FC<FullHunterCardProps> = ({
       {/* Top Status Window Header */}
       <div className="flex items-start justify-between gap-3 pt-0.5">
         <div className="min-w-0">
-          <h1
-            className="font-display text-2xl sm:text-[28px] font-bold uppercase tracking-[0.06em] text-[#38bdf8] leading-tight"
-            style={{ textShadow: '0 0 18px rgba(56, 189, 248, 0.45)' }}
-          >
-            Status Window
-          </h1>
-          <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-slate-400 mt-1 truncate">
-            Arise System <span className="mx-1 text-slate-600">•</span> Hunter ID:{' '}
+          <h2 className="font-display text-xl sm:text-2xl font-semibold tracking-tight text-slate-50 leading-tight">
+            Status window
+          </h2>
+          <p className="text-xs font-mono text-slate-400 mt-1 truncate">
+            Arise System <span className="mx-1 text-slate-600">·</span> Hunter ID{' '}
             <span className="text-slate-300 tabular-nums">{hunterId}</span>
           </p>
         </div>
@@ -148,10 +145,10 @@ export const FullHunterCard: React.FC<FullHunterCardProps> = ({
           type="button"
           onClick={() => setBreakdownOpen(true)}
           aria-label={`View attribute breakdown. Total level ${totalAttrLevel}`}
-          className="status-pill-gradient min-h-[44px] px-3.5 sm:px-4 py-2 rounded-xl inline-flex items-center gap-2 text-xs sm:text-sm font-mono font-bold tracking-wide text-slate-100 hover:brightness-110 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+          className="status-pill-gradient min-h-[40px] px-3.5 py-2 rounded-lg inline-flex items-center gap-2 text-xs font-mono font-medium text-slate-100 hover:border-sky-400/50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
-          <Sparkles className="w-4 h-4 text-sky-300 shrink-0" />
-          <span className="tabular-nums">TOTAL LV: {totalAttrLevel}</span>
+          <Sparkles className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+          <span className="tabular-nums">Total Lv {totalAttrLevel}</span>
         </button>
       </div>
 
@@ -666,3 +663,91 @@ export const CompressedHunterCard: React.FC<CompressedHunterCardProps> = ({
     </div>
   );
 };
+
+interface CompactAttributesSummaryProps {
+  profile: HunterProfile;
+  pulsedStat?: AttributeKey | null;
+  onOpenFullBreakdown: () => void;
+}
+
+export const CompactAttributesSummary: React.FC<CompactAttributesSummaryProps> = ({
+  profile,
+  pulsedStat,
+  onOpenFullBreakdown,
+}) => {
+  const attrs = normalizeAttributes(profile.attributes);
+  const totalAttrLevel = getTotalAttributeLevel(attrs);
+  const streakMultiplier = getStreakMultiplier(profile.currentStreak);
+
+  return (
+    <section
+      aria-label="Hunter attributes summary"
+      className="command-card rounded-2xl p-6 space-y-5"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-800/75">
+        <div className="space-y-0.5">
+          <h2 className="font-display text-base font-semibold text-slate-100">
+            Attributes
+          </h2>
+          <p className="text-xs text-slate-400">
+            Auto-leveled from completed quests ·{' '}
+            <span className="font-mono tabular-nums text-slate-300">
+              Total Lv {totalAttrLevel}
+            </span>{' '}
+            ·{' '}
+            <span className="font-mono tabular-nums text-sky-300">
+              {streakMultiplier}× streak bonus
+            </span>
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onOpenFullBreakdown}
+          className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-lg border border-slate-700/80 text-xs font-medium text-slate-200 hover:border-slate-500 hover:text-white transition-colors cursor-pointer"
+        >
+          <span>Full breakdown</span>
+          <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-x-6 gap-y-4">
+        {ATTRIBUTE_KEYS.map((key) => {
+          const def = ATTRIBUTE_DEFINITIONS[key];
+          const state = attrs[key];
+          const pct = Math.min(100, Math.round((state.xp / STAT_XP_PER_LEVEL) * 100));
+          const isPulsing = pulsedStat === key;
+
+          return (
+            <div
+              key={key}
+              className={`space-y-2 ${isPulsing ? 'stat-level-pulse rounded-lg' : ''}`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-200 min-w-0">
+                  {getAttributeIcon(key, 'w-3.5 h-3.5 shrink-0 text-slate-400')}
+                  <span className="truncate">{def.label}</span>
+                </span>
+                <span className="font-mono text-xs tabular-nums font-semibold text-slate-100 shrink-0">
+                  Lv {state.level}
+                </span>
+              </div>
+
+              <div className="h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden">
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{ width: `${pct}%`, background: def.barStyle }}
+                />
+              </div>
+
+              <p className="font-mono text-[11px] tabular-nums text-slate-400">
+                {state.xp} / {STAT_XP_PER_LEVEL} XP
+              </p>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+};
+

@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import systemMinorBackdropImg from '../assets/images/system_minor_backdrop_1798051069709.jpg';
 import {
   dismissActiveNotification,
+  dismissToast,
   preloadSystemWindowAsset,
   subscribeSystemNotify,
   SYSTEM_WINDOW_ASSET,
@@ -234,12 +237,250 @@ function useCountUpNumber(
   return value;
 }
 
+const MinorSystemBanner: React.FC<{
+  item: SystemNotificationItem;
+  reducedMotion: boolean;
+  minorAssetReady: boolean;
+}> = ({ item, reducedMotion, minorAssetReady }) => {
+  const [closing, setClosing] = useState(false);
+  const closingRef = useRef(false);
+  const exitTimerRef = useRef<number | null>(null);
+
+  const isInfo = item.type === 'info';
+  const bracketColor = isInfo ? '#38bdf8' : '#67e8f9';
+  const hasStats =
+    typeof item.stats?.xp === 'number' && item.stats.xp > 0 ||
+    typeof item.stats?.points === 'number' && item.stats.points > 0 ||
+    typeof item.stats?.streakBonusPct === 'number' && item.stats.streakBonusPct > 0 ||
+    Boolean(item.stats?.countLabel);
+
+  const beginClose = useCallback(() => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    setClosing(true);
+    const delay = reducedMotion ? 120 : 180;
+    exitTimerRef.current = window.setTimeout(() => {
+      dismissToast(item.id);
+    }, delay);
+  }, [item.id, reducedMotion]);
+
+  useEffect(() => {
+    const autoTimer = window.setTimeout(() => {
+      beginClose();
+    }, item.durationMs);
+    return () => {
+      window.clearTimeout(autoTimer);
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+      }
+    };
+  }, [item.durationMs, beginClose]);
+
+  const fallbackGradient = isInfo
+    ? 'linear-gradient(135deg, #040d21 0%, #092045 50%, #040c1e 100%)'
+    : 'linear-gradient(135deg, #041129 0%, #0b2d58 50%, #040d21 100%)';
+
+  return (
+    <motion.div
+      layout
+      initial={reducedMotion ? { opacity: 0 } : false}
+      animate={{ opacity: 1 }}
+      exit={reducedMotion ? { opacity: 0 } : { opacity: 0, transition: { duration: 0.12 } }}
+      transition={{ layout: { duration: 0.2, ease: [0.22, 1, 0.36, 1] } }}
+      className="pointer-events-auto relative w-full"
+    >
+      {/* Brief Horizontal Beam Flash on Entrance */}
+      {!reducedMotion && !closing && (
+        <span
+          aria-hidden="true"
+          className={
+            isInfo
+              ? 'pointer-events-none absolute left-0 right-0 top-1/2 h-[2px] rounded-full bg-sky-300 shadow-[0_0_16px_4px_rgba(56,189,248,0.85)] sys-minor-line-flash z-20'
+              : 'pointer-events-none absolute left-0 right-0 top-1/2 h-[2px] rounded-full bg-cyan-200 shadow-[0_0_20px_5px_rgba(103,232,249,0.95)] sys-minor-line-flash z-20'
+          }
+        />
+      )}
+
+      <div
+        role="status"
+        onClick={beginClose}
+        style={{
+          boxShadow: isInfo
+            ? '0 10px 28px -10px rgba(2, 6, 23, 0.9), 0 0 22px -10px rgba(56, 189, 248, 0.45)'
+            : '0 12px 32px -10px rgba(2, 6, 23, 0.92), 0 0 28px -8px rgba(103, 232, 249, 0.55)',
+        }}
+        className={`relative overflow-hidden rounded-sm cursor-pointer select-none backdrop-blur-md ${
+          closing
+            ? reducedMotion
+              ? 'sys-fade-out-only'
+              : 'sys-minor-collapse'
+            : reducedMotion
+              ? 'sys-fade-in-only'
+              : 'sys-minor-unfold'
+        }`}
+      >
+        {/* Generated Simplified Holographic Backdrop */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-cover bg-center"
+          style={{
+            backgroundImage: minorAssetReady
+              ? `url("${systemMinorBackdropImg}")`
+              : fallbackGradient,
+            filter: minorAssetReady
+              ? isInfo
+                ? 'saturate(0.92) brightness(0.94)'
+                : 'saturate(1.18) brightness(1.06)'
+              : undefined,
+          }}
+        />
+
+        {/* Dark Navy Readability Scrim */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0"
+          style={{
+            backgroundColor: isInfo ? 'rgba(3, 9, 24, 0.48)' : 'rgba(3, 10, 26, 0.38)',
+          }}
+        />
+
+        {/* Subtle Hairline Border */}
+        <div
+          aria-hidden="true"
+          className={`absolute inset-0 border pointer-events-none ${
+            isInfo ? 'border-sky-400/50' : 'border-cyan-300/65'
+          }`}
+        />
+
+        {/* Single Diagonal Light Sweep */}
+        {!reducedMotion && !closing && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 left-0 w-1/2 sys-toast-sweep"
+            style={{
+              background: isInfo
+                ? 'linear-gradient(90deg, transparent 0%, rgba(56, 189, 248, 0.2) 50%, transparent 100%)'
+                : 'linear-gradient(90deg, transparent 0%, rgba(103, 232, 249, 0.3) 50%, transparent 100%)',
+            }}
+          />
+        )}
+
+        {/* Minimalist Corner Brackets */}
+        <svg aria-hidden="true" viewBox="0 0 16 16" className="absolute top-[2px] left-[2px] w-3 h-3 pointer-events-none">
+          <path d="M1 11V1H11" fill="none" stroke={bracketColor} strokeWidth="2" strokeLinecap="square" />
+        </svg>
+        <svg aria-hidden="true" viewBox="0 0 16 16" className="absolute top-[2px] right-[2px] w-3 h-3 pointer-events-none">
+          <path d="M5 1H15V11" fill="none" stroke={bracketColor} strokeWidth="2" strokeLinecap="square" />
+        </svg>
+        <svg aria-hidden="true" viewBox="0 0 16 16" className="absolute bottom-[2px] left-[2px] w-3 h-3 pointer-events-none">
+          <path d="M1 5V15H11" fill="none" stroke={bracketColor} strokeWidth="2" strokeLinecap="square" />
+        </svg>
+        <svg aria-hidden="true" viewBox="0 0 16 16" className="absolute bottom-[2px] right-[2px] w-3 h-3 pointer-events-none">
+          <path d="M5 15H15V5" fill="none" stroke={bracketColor} strokeWidth="2" strokeLinecap="square" />
+        </svg>
+
+        {/* Content */}
+        <div className="relative z-10 px-4 py-2.5 flex items-center gap-3">
+          {isInfo ? (
+            <span className="w-7 h-7 rounded-sm border border-sky-400/55 bg-sky-500/12 flex items-center justify-center shrink-0">
+              <svg viewBox="0 0 20 20" className="w-4 h-4 text-sky-300" aria-hidden="true">
+                <rect
+                  x="2.5"
+                  y="2.5"
+                  width="15"
+                  height="15"
+                  rx="1.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                />
+                <path
+                  d="M10 6.2V10.6M10 13.6H10.01"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </span>
+          ) : (
+            <span className="w-7 h-7 rounded-full border border-cyan-300/75 bg-cyan-400/15 flex items-center justify-center shrink-0 shadow-[0_0_12px_-2px_rgba(103,232,249,0.6)]">
+              <svg viewBox="0 0 16 16" className="w-4 h-4 text-cyan-200" aria-hidden="true">
+                <motion.path
+                  d="M3.2 8.4L6.4 11.6L12.8 4.8"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.1"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  initial={reducedMotion ? false : { pathLength: 0 }}
+                  animate={{ pathLength: 1 }}
+                  transition={{ duration: 0.28, delay: 0.08, ease: 'easeOut' }}
+                />
+              </svg>
+            </span>
+          )}
+
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className={`font-mono text-[9.5px] font-bold uppercase tracking-[0.22em] leading-none ${
+                  isInfo ? 'text-sky-300/95' : 'text-cyan-200'
+                }`}
+              >
+                {item.stamp || (isInfo ? 'SYSTEM INFO' : 'QUEST COMPLETE')}
+              </span>
+            </div>
+
+            <p className="text-[13px] font-semibold text-white leading-tight truncate">
+              {item.title}
+            </p>
+
+            {isInfo || (!hasStats && item.body) ? (
+              <p className="text-[11.5px] text-slate-200/90 leading-snug line-clamp-2">
+                {item.body}
+              </p>
+            ) : (
+              <p className="text-[11px] font-mono tabular-nums text-cyan-200 flex flex-wrap items-center gap-x-2.5 leading-snug">
+                {typeof item.stats?.xp === 'number' && item.stats.xp > 0 && (
+                  <span className="font-semibold">+{item.stats.xp} XP</span>
+                )}
+                {typeof item.stats?.points === 'number' && item.stats.points > 0 && (
+                  <span className="text-violet-200 font-semibold">+{item.stats.points} pts</span>
+                )}
+                {typeof item.stats?.streakBonusPct === 'number' && item.stats.streakBonusPct > 0 && (
+                  <span className="text-sky-300">+{item.stats.streakBonusPct}% streak</span>
+                )}
+                {item.stats?.countLabel && (
+                  <span className="text-slate-200">{item.stats.countLabel}</span>
+                )}
+              </p>
+            )}
+          </div>
+        </div>
+
+        {/* Hairline Auto-Dismiss Countdown */}
+        {!reducedMotion && (
+          <div
+            aria-hidden="true"
+            style={{ animationDuration: `${item.durationMs}ms` }}
+            className={`absolute bottom-0 left-0 right-0 h-[2px] sys-minor-timer ${
+              isInfo ? 'bg-sky-400/75' : 'bg-cyan-300/90'
+            }`}
+          />
+        )}
+      </div>
+    </motion.div>
+  );
+};
+
 export const SystemNotificationHost: React.FC = () => {
   const [snapshot, setSnapshot] = useState<SystemNotifySnapshot>({
     active: null,
+    toasts: [],
     queueLength: 0,
     assetStatus: 'idle',
   });
+  const [minorAssetStatus, setMinorAssetStatus] = useState<'idle' | 'loaded' | 'failed'>('idle');
   const [closingId, setClosingId] = useState<string | null>(null);
   const [typedLength, setTypedLength] = useState(0);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
@@ -256,6 +497,10 @@ export const SystemNotificationHost: React.FC = () => {
 
   useEffect(() => {
     void preloadSystemWindowAsset();
+    const img = new Image();
+    img.onload = () => setMinorAssetStatus('loaded');
+    img.onerror = () => setMinorAssetStatus('failed');
+    img.src = systemMinorBackdropImg;
     return subscribeSystemNotify(setSnapshot);
   }, []);
 
@@ -315,7 +560,9 @@ export const SystemNotificationHost: React.FC = () => {
     }
 
     const fullLen = active.body.length;
-    if (reducedMotionRef.current || fullLen === 0) {
+    const isInstantReadable =
+      active.type === 'info' || active.type === 'ai_message';
+    if (reducedMotionRef.current || fullLen === 0 || isInstantReadable) {
       setTypedLength(fullLen);
       return;
     }
@@ -401,27 +648,45 @@ export const SystemNotificationHost: React.FC = () => {
     850
   );
 
-  if (!active) return null;
-
-  const visibleBody = active.body.slice(0, typedLength);
-  const isTyping = typedLength < active.body.length;
-  const stampLabel = active.stamp || theme.stampDefault;
+  const visibleBody = active ? active.body.slice(0, typedLength) : '';
+  const isTyping = active ? typedLength < active.body.length : false;
+  const stampLabel = active ? active.stamp || theme.stampDefault : '';
   const imageReady = snapshot.assetStatus !== 'failed';
 
   const handleBackdropOrPanelTap = () => {
-    if (actionBusyId || closingIdRef.current !== null) return;
+    if (!active || actionBusyId || closingIdRef.current !== null) return;
     triggerDismiss(active);
   };
 
   return (
-    <div
-      key={active.id}
-      role="dialog"
-      aria-modal="true"
-      aria-live="assertive"
-      aria-label={active.title}
-      onClick={handleBackdropOrPanelTap}
-      className={`fixed inset-0 z-[90] flex items-center justify-center sys-safe-insets select-none cursor-pointer ${
+    <>
+      {/* Nonblocking Top-Center Minor Holographic Notification Stack (Mobile & Desktop) */}
+      <div
+        aria-live="polite"
+        aria-atomic="false"
+        className="pointer-events-none fixed top-3 left-1/2 -translate-x-1/2 w-[calc(100vw-1.5rem)] max-w-[390px] z-[85] flex flex-col gap-2 pt-safe"
+      >
+        <AnimatePresence initial={false}>
+          {snapshot.toasts.map((item) => (
+            <MinorSystemBanner
+              key={item.id}
+              item={item}
+              reducedMotion={reducedMotion}
+              minorAssetReady={minorAssetStatus !== 'failed'}
+            />
+          ))}
+        </AnimatePresence>
+      </div>
+
+      {active && (
+        <div
+          key={active.id}
+          role="dialog"
+          aria-modal="true"
+          aria-live="assertive"
+          aria-label={active.title}
+          onClick={handleBackdropOrPanelTap}
+          className={`fixed inset-0 z-[90] flex items-center justify-center sys-safe-insets select-none cursor-pointer ${
         isClosing
           ? reducedMotion
             ? 'sys-fade-out-only'
@@ -876,6 +1141,8 @@ export const SystemNotificationHost: React.FC = () => {
           </div>
         </div>
       </div>
-    </div>
+        </div>
+      )}
+    </>
   );
 };

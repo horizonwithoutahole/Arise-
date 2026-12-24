@@ -56,8 +56,29 @@ export default defineConfig(() => {
         workbox: {
           importScripts: ['/sw-notifications.js'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,jpeg,jpg,svg,woff,woff2,mp3}'],
+          globPatterns: ['**/*.{js,css,html,ico,svg,woff,woff2}'],
+          globIgnores: [
+            'src/assets/**',
+            'assets/aistudio/IMG_*',
+            'assets/aistudio/image_*',
+            'assets/aistudio/system_notify_*',
+            'system_notify.mp3',
+          ],
           runtimeCaching: [
+            {
+              urlPattern: /\.(?:png|jpe?g|webp|svg|mp3)$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'local-media-cache',
+                expiration: {
+                  maxEntries: 60,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',

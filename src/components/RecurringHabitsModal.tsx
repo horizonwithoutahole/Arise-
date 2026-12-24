@@ -69,6 +69,7 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
   const [scheduleMode, setScheduleMode] = useState<HabitScheduleMode>('daily');
   const [customDays, setCustomDays] = useState<number[]>([1, 2, 3, 4, 5]);
   const [shiftPolicy, setShiftPolicy] = useState<HabitShiftPolicy>('light_on_post_call');
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -88,6 +89,7 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
     setScheduleMode('daily');
     setCustomDays([1, 2, 3, 4, 5]);
     setShiftPolicy('light_on_post_call');
+    setShowAdvanced(false);
     setErrorMsg(null);
   };
 
@@ -107,6 +109,7 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
     setScheduleMode(habit.scheduleMode);
     setCustomDays(habit.customDays.length > 0 ? [...habit.customDays] : [1, 2, 3, 4, 5]);
     setShiftPolicy(habit.shiftPolicy);
+    setShowAdvanced(Boolean(habit.primaryStat || habit.estimatedMinutes));
     setErrorMsg(null);
     setShowForm(true);
   };
@@ -250,7 +253,7 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
               />
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-2 gap-2.5">
               <label className="space-y-1 text-xs">
                 <span className="text-slate-400">Type</span>
                 <select
@@ -287,35 +290,48 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
                   ))}
                 </select>
               </label>
+            </div>
 
-              <label className="space-y-1 text-xs">
-                <span className="text-slate-400">Stat</span>
-                <select
-                  value={primaryStat}
-                  onChange={(e) => setPrimaryStat(e.target.value as 'AUTO' | AttributeKey)}
-                  className="w-full min-h-[40px] rounded-lg border border-slate-800 bg-slate-900 px-2.5 text-slate-100 font-mono"
-                >
-                  <option value="AUTO">Auto</option>
-                  {ATTRIBUTE_KEYS.map((k) => (
-                    <option key={k} value={k}>
-                      {k} ({ATTRIBUTE_DEFINITIONS[k].label})
-                    </option>
-                  ))}
-                </select>
-              </label>
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowAdvanced((v) => !v)}
+                className="text-xs font-medium text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
+              >
+                {showAdvanced ? 'Hide optional stat & duration' : 'More options (stat, duration)'}
+              </button>
+              {showAdvanced && (
+                <div className="grid grid-cols-2 gap-2.5 pt-2.5">
+                  <label className="space-y-1 text-xs">
+                    <span className="text-slate-400">Stat</span>
+                    <select
+                      value={primaryStat}
+                      onChange={(e) => setPrimaryStat(e.target.value as 'AUTO' | AttributeKey)}
+                      className="w-full min-h-[40px] rounded-lg border border-slate-800 bg-slate-900 px-2.5 text-slate-100 font-mono"
+                    >
+                      <option value="AUTO">Auto</option>
+                      {ATTRIBUTE_KEYS.map((k) => (
+                        <option key={k} value={k}>
+                          {k} ({ATTRIBUTE_DEFINITIONS[k].label})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
 
-              <label className="space-y-1 text-xs">
-                <span className="text-slate-400">Est. min</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={720}
-                  value={estimatedMinutes}
-                  onChange={(e) => setEstimatedMinutes(e.target.value)}
-                  placeholder="15"
-                  className="w-full min-h-[40px] rounded-lg border border-slate-800 bg-slate-900 px-2.5 text-slate-100 font-mono"
-                />
-              </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="text-slate-400">Est. min</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={720}
+                      value={estimatedMinutes}
+                      onChange={(e) => setEstimatedMinutes(e.target.value)}
+                      placeholder="15"
+                      className="w-full min-h-[40px] rounded-lg border border-slate-800 bg-slate-900 px-2.5 text-slate-100 font-mono"
+                    />
+                  </label>
+                </div>
+              )}
             </div>
 
             {questType === 'main' && activeGoals.length > 0 && (
@@ -441,7 +457,7 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
             </p>
           </div>
         ) : (
-          <div ref={habitsListRef} className="space-y-2.5">
+          <div ref={habitsListRef} className="divide-y divide-slate-800/75 border-t border-b border-slate-800/75">
             {habits.map((habit) => {
               const dueDecision = shouldHabitRunOnDate(habit, selectedDate, rota, goals);
               const linkedGoal =
@@ -449,32 +465,30 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
               return (
                 <div
                   key={habit.id}
-                  className={`rounded-xl border p-3.5 flex items-start justify-between gap-3 transition-colors ${
-                    habit.paused
-                      ? 'border-slate-800 bg-slate-950/40 opacity-70'
-                      : 'border-slate-800 bg-slate-900/65'
+                  className={`py-3.5 px-1 flex items-start justify-between gap-3 transition-colors ${
+                    habit.paused ? 'opacity-60' : ''
                   }`}
                 >
                   <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-sm font-semibold text-slate-100 truncate">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-medium text-slate-100 truncate">
                         {habit.title}
                       </span>
                       {habit.paused && (
-                        <span className="px-1.5 py-0.5 rounded border border-slate-700 bg-slate-900 text-[10px] font-mono uppercase text-slate-400">
+                        <span className="text-[11px] font-mono text-slate-500">
                           Paused
                         </span>
                       )}
                       {!habit.paused && dueDecision.run && (
-                        <span className="px-1.5 py-0.5 rounded border border-emerald-500/40 bg-emerald-950/40 text-[10px] font-mono text-emerald-300">
+                        <span className="text-[11px] font-mono text-emerald-300">
                           Due {selectedDate.slice(5)}
                         </span>
                       )}
                     </div>
-                    <p className="text-[11px] font-mono text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <p className="text-xs font-mono tabular-nums text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <span className="text-sky-300">{formatHabitScheduleLabel(habit)}</span>
                       <span>·</span>
-                      <span className="text-purple-300">{habit.difficulty}-Rank</span>
+                      <span>{habit.difficulty}-Rank</span>
                       {habit.estimatedMinutes && (
                         <>
                           <span>·</span>
@@ -482,7 +496,7 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
                         </>
                       )}
                       <span>·</span>
-                      <span>{linkedGoal ? linkedGoal.title : 'Side Quest'}</span>
+                      <span className="font-sans">{linkedGoal ? linkedGoal.title : 'Side Quest'}</span>
                     </p>
                     <p className="text-[11px] text-slate-500">
                       {HABIT_SHIFT_POLICY_LABELS[habit.shiftPolicy]}
@@ -494,7 +508,7 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
                       kick="up"
                       onClick={() => void handleTogglePaused(habit)}
                       aria-label={habit.paused ? `Resume ${habit.title}` : `Pause ${habit.title}`}
-                      className="min-w-[38px] min-h-[38px] rounded-lg border border-slate-800 bg-slate-950/70 text-slate-300 hover:text-emerald-300 hover:border-emerald-500/40"
+                      className="min-w-[34px] min-h-[34px] rounded-lg text-slate-400 hover:text-emerald-300 hover:bg-slate-800/60"
                     >
                       {habit.paused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
                     </IconActionButton>
@@ -502,7 +516,7 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
                       kick="tilt"
                       onClick={() => openEditForm(habit)}
                       aria-label={`Edit ${habit.title}`}
-                      className="min-w-[38px] min-h-[38px] rounded-lg border border-slate-800 bg-slate-950/70 text-slate-300 hover:text-sky-300 hover:border-sky-500/40"
+                      className="min-w-[34px] min-h-[34px] rounded-lg text-slate-400 hover:text-sky-300 hover:bg-slate-800/60"
                     >
                       <Pencil className="w-3.5 h-3.5" />
                     </IconActionButton>
@@ -510,7 +524,7 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
                       kick="tilt"
                       onClick={() => void onDeleteHabit(habit.id)}
                       aria-label={`Delete ${habit.title}`}
-                      className="min-w-[38px] min-h-[38px] rounded-lg border border-slate-800 bg-slate-950/70 text-slate-400 hover:text-rose-400 hover:border-rose-500/40"
+                      className="min-w-[34px] min-h-[34px] rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </IconActionButton>

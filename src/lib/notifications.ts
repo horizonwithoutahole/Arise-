@@ -460,6 +460,117 @@ export function playSystemNotificationSound(force = false): void {
   }
 }
 
+let lastMinorSoundAtMs = 0;
+const MINOR_SOUND_COOLDOWN_MS = 90;
+
+/**
+ * Plays a soft, Solo Leveling-inspired holographic techno chime for minor events
+ * (quest completions and routine info notices) using the shared Web Audio context.
+ */
+export function playMinorSystemSound(
+  variant: 'quest_complete' | 'info' = 'quest_complete',
+  force = false
+): void {
+  if (!force && !isSystemSoundEnabled()) return;
+
+  const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  if (!force && nowMs - lastMinorSoundAtMs < MINOR_SOUND_COOLDOWN_MS) return;
+  lastMinorSoundAtMs = nowMs;
+
+  const ctx = getOrCreateAudioContext();
+  if (!ctx) return;
+
+  resumeAudioContextForIOS(ctx);
+
+  try {
+    const startAt = ctx.currentTime + 0.004;
+
+    // Soft master low-pass + gain so the cue stays glassy, warm-techno, and non-harsh.
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(variant === 'quest_complete' ? 2800 : 2300, startAt);
+    filter.frequency.exponentialRampToValueAtTime(
+      variant === 'quest_complete' ? 1550 : 1200,
+      startAt + 0.28
+    );
+    filter.Q.setValueAtTime(1.1, startAt);
+
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0.0001, startAt);
+    master.gain.linearRampToValueAtTime(variant === 'quest_complete' ? 0.1 : 0.075, startAt + 0.012);
+    master.gain.exponentialRampToValueAtTime(0.0001, startAt + (variant === 'quest_complete' ? 0.31 : 0.21));
+
+    filter.connect(master);
+    master.connect(ctx.destination);
+
+    const scheduleTone = (
+      type: OscillatorType,
+      freqStart: number,
+      freqEnd: number | null,
+      offsetSec: number,
+      durSec: number,
+      peakGain: number
+    ) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      const t0 = startAt + offsetSec;
+      osc.frequency.setValueAtTime(freqStart, t0);
+      if (freqEnd !== null && freqEnd !== freqStart) {
+        osc.frequency.exponentialRampToValueAtTime(freqEnd, t0 + durSec);
+      }
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.linearRampToValueAtTime(peakGain, t0 + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + durSec);
+
+      osc.connect(gain);
+      gain.connect(filter);
+      osc.start(t0);
+      osc.stop(t0 + durSec + 0.02);
+      osc.onended = () => {
+        try {
+          osc.disconnect();
+          gain.disconnect();
+        } catch {
+          // Already disconnected
+        }
+      };
+    };
+
+    if (variant === 'quest_complete') {
+      // Tiny crystalline digital lock-in tick (subtle techno signature)
+      scheduleTone('triangle', 1480, 990, 0, 0.032, 0.22);
+      // Ascending holographic fifth shimmer (E5 -> B5 + gentle octave/fifth air)
+      scheduleTone('sine', 659.25, null, 0.004, 0.17, 0.72);
+      scheduleTone('triangle', 1318.5, null, 0.004, 0.095, 0.16);
+      scheduleTone('sine', 987.77, null, 0.068, 0.22, 0.8);
+      scheduleTone('sine', 1479.98, null, 0.072, 0.18, 0.14);
+    } else {
+      // Calm, brief futuristic two-tone telemetry ping (D5 -> A5)
+      scheduleTone('sine', 587.33, null, 0, 0.085, 0.68);
+      scheduleTone('triangle', 1174.66, null, 0, 0.045, 0.1);
+      scheduleTone('sine', 880, null, 0.056, 0.14, 0.64);
+    }
+
+    // Disconnect shared filter/master shortly after tail finishes
+    window.setTimeout(() => {
+      try {
+        filter.disconnect();
+        master.disconnect();
+      } catch {
+        // Ignore
+      }
+    }, 450);
+
+    notifyAudioUnlocked = true;
+    if (ctx.state === 'running') {
+      removeUnlockListeners();
+    }
+  } catch {
+    // Fail silently on restricted devices
+  }
+}
+
 function requestPermissionCompat(): Promise<NotificationPermission> {
   return new Promise((resolve, reject) => {
     try {

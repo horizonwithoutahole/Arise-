@@ -1,4 +1,5 @@
 import {
+  playMinorSystemSound,
   playSystemNotificationSound,
   preloadSystemNotificationAudio,
 } from './notifications';
@@ -52,13 +53,17 @@ export interface SystemNotificationItem extends SystemNotifyInput {
   priority: number;
   requiresTap: boolean;
   durationMs: number;
+  tier: 'toast' | 'window';
 }
 
 export interface SystemNotifySnapshot {
   active: SystemNotificationItem | null;
+  toasts: SystemNotificationItem[];
   queueLength: number;
   assetStatus: 'idle' | 'loading' | 'loaded' | 'failed';
 }
+
+const MAX_VISIBLE_TOASTS = 3;
 
 const PRIORITY_MAP: Record<SystemNotifyType, number> = {
   quest_complete: 10,
@@ -72,7 +77,18 @@ const PRIORITY_MAP: Record<SystemNotifyType, number> = {
   penalty: 70,
 };
 
+function resolveTier(input: SystemNotifyInput): 'toast' | 'window' {
+  if (
+    (input.type === 'quest_complete' || input.type === 'info') &&
+    (!input.actions || input.actions.length === 0)
+  ) {
+    return 'toast';
+  }
+  return 'window';
+}
+
 function defaultRequiresTap(input: SystemNotifyInput): boolean {
+  if (resolveTier(input) === 'toast') return false;
   if (typeof input.requiresTap === 'boolean') return input.requiresTap;
   if (input.actions && input.actions.length > 0) return true;
   return (
@@ -104,36 +120,41 @@ function defaultDurationMs(input: SystemNotifyInput): number {
     return input.duration;
   }
 
-  let baseMs = 4200;
+  if (resolveTier(input) === 'toast') {
+    return 2200;
+  }
+
+  let baseMs = 4000;
   switch (input.type) {
     case 'quest_complete':
-      baseMs = 3800;
+      baseMs = 2000;
       break;
     case 'quest_fail':
     case 'warning':
-      baseMs = 4800;
+      baseMs = 4600;
       break;
     case 'title_badge':
-      baseMs = 5000;
+      baseMs = 4800;
       break;
     case 'ai_message':
-      baseMs = 5600;
+      baseMs = 5200;
       break;
     case 'info':
     default:
-      baseMs = 4000;
+      baseMs = 3600;
       break;
   }
 
   const trimmedLen = input.body.trim().length;
-  const readingBonusMs = Math.min(2000, Math.max(0, (trimmedLen - 55) * 22));
-  const statsBonusMs = input.stats ? 350 : 0;
+  const readingBonusMs = Math.min(1800, Math.max(0, (trimmedLen - 55) * 20));
+  const statsBonusMs = input.stats ? 300 : 0;
 
   return baseMs + readingBonusMs + statsBonusMs;
 }
 
 let seqCounter = 0;
 let activeItem: SystemNotificationItem | null = null;
+const activeToasts: SystemNotificationItem[] = [];
 const pendingQueue: SystemNotificationItem[] = [];
 let flushScheduled = false;
 let assetStatus: SystemNotifySnapshot['assetStatus'] = 'idle';
@@ -145,6 +166,7 @@ const listeners = new Set<Listener>();
 function emitSnapshot() {
   const snapshot: SystemNotifySnapshot = {
     active: activeItem,
+    toasts: [...activeToasts],
     queueLength: pendingQueue.length,
     assetStatus,
   };
@@ -204,7 +226,13 @@ export function preloadSystemWindowAsset(): Promise<boolean> {
 export function notify(input: SystemNotifyInput): string {
   const seq = ++seqCounter;
   const id = `sys_notif_${Date.now().toString(36)}_${seq}`;
-  const maxLen = input.type === 'penalty' || (input.actions && input.actions.length > 0) ? 210 : 185;
+  const tier = resolveTier(input);
+  const maxLen =
+    tier === 'toast'
+      ? 140
+      : input.type === 'penalty' || (input.actions && input.actions.length > 0)
+        ? 210
+        : 185;
   const compactBody = compactNotificationBody(input.body, maxLen);
   const normalizedInput: SystemNotifyInput = {
     ...input,
@@ -214,10 +242,21 @@ export function notify(input: SystemNotifyInput): string {
     ...normalizedInput,
     id,
     seq,
+    tier,
     priority: PRIORITY_MAP[normalizedInput.type] ?? 50,
     requiresTap: defaultRequiresTap(normalizedInput),
     durationMs: defaultDurationMs(normalizedInput),
   };
+
+  if (tier === 'toast') {
+    activeToasts.push(item);
+    while (activeToasts.length > MAX_VISIBLE_TOASTS) {
+      activeToasts.shift();
+    }
+    playMinorSystemSound(item.type === 'info' ? 'info' : 'quest_complete');
+    emitSnapshot();
+    return id;
+  }
 
   pendingQueue.push(item);
   sortQueueInPlace();
@@ -240,6 +279,13 @@ export function notify(input: SystemNotifyInput): string {
   return id;
 }
 
+export function dismissToast(targetId: string) {
+  const idx = activeToasts.findIndex((t) => t.id === targetId);
+  if (idx === -1) return;
+  activeToasts.splice(idx, 1);
+  emitSnapshot();
+}
+
 export function dismissActiveNotification(targetId?: string) {
   if (!activeItem) return;
   if (targetId && activeItem.id !== targetId) return;
@@ -252,6 +298,7 @@ export function dismissActiveNotification(targetId?: string) {
 
 export function clearNotificationQueue() {
   pendingQueue.length = 0;
+  activeToasts.length = 0;
   activeItem = null;
   emitSnapshot();
 }
@@ -260,6 +307,7 @@ export function subscribeSystemNotify(listener: Listener): () => void {
   listeners.add(listener);
   listener({
     active: activeItem,
+    toasts: [...activeToasts],
     queueLength: pendingQueue.length,
     assetStatus,
   });

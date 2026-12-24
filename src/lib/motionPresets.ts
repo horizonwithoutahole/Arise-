@@ -6,34 +6,34 @@ import type { Transition, Variants } from 'motion/react';
  */
 export const snappySpring: Transition = {
   type: 'spring',
-  stiffness: 520,
-  damping: 34,
-  mass: 0.75,
-};
-
-export const smoothSpring: Transition = {
-  type: 'spring',
-  stiffness: 380,
+  stiffness: 400,
   damping: 32,
   mass: 0.85,
 };
 
+export const smoothSpring: Transition = {
+  type: 'spring',
+  stiffness: 340,
+  damping: 32,
+  mass: 0.9,
+};
+
 export const drawerSpring: Transition = {
   type: 'spring',
-  stiffness: 390,
-  damping: 36,
-  mass: 0.9,
+  stiffness: 340,
+  damping: 34,
+  mass: 0.95,
 };
 
 export const tabSlideSpring: Transition = {
   type: 'spring',
-  stiffness: 460,
-  damping: 35,
-  mass: 0.7,
+  stiffness: 360,
+  damping: 32,
+  mass: 0.85,
 };
 
 export const gentleFade: Transition = {
-  duration: 0.16,
+  duration: 0.2,
   ease: [0.22, 1, 0.36, 1],
 };
 

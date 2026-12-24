@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
+  Check,
   ChevronLeft,
   ChevronRight,
   Eraser,
@@ -45,7 +46,6 @@ const AUTO_POST_CALL_KEY = 'arise_auto_post_call_v1';
 
 type CalendarMode = 'view' | 'paint' | 'manage';
 type CalendarView = 'month' | 'week';
-type BrushType = PaintedShiftType | 'clear';
 
 interface ShiftCalendarModalProps {
   open: boolean;
@@ -55,6 +55,7 @@ interface ShiftCalendarModalProps {
   tasks?: DailyTask[];
   initialFocusDateKey?: string;
   embedded?: boolean;
+  desktopTopRightClearance?: 'none' | 'ring' | 'timer';
   onOpenDayQuests?: (dateKey: string) => void;
   onSaveRota: (
     nextRota: ShiftRotaState,
@@ -165,22 +166,36 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
   tasks = [],
   initialFocusDateKey,
   embedded = false,
+  desktopTopRightClearance = 'none',
   onOpenDayQuests,
   onSaveRota,
 }) => {
+  const initialFocus = initialFocusDateKey || todayKey;
   const [mode, setMode] = useState<CalendarMode>('view');
   const [calendarView, setCalendarView] = useState<CalendarView>('month');
-  const [weekStartKey, setWeekStartKey] = useState<string>(() => getMondayOfWeek(todayKey));
-  const [viewYear, setViewYear] = useState<number>(() => new Date().getFullYear());
-  const [viewMonth, setViewMonth] = useState<number>(() => new Date().getMonth());
+  const [weekStartKey, setWeekStartKey] = useState<string>(() => getMondayOfWeek(initialFocus));
+  const [viewYear, setViewYear] = useState<number>(() => {
+    const [y] = initialFocus.split('-').map(Number);
+    return Number.isFinite(y) ? y : new Date().getFullYear();
+  });
+  const [viewMonth, setViewMonth] = useState<number>(() => {
+    const [, m] = initialFocus.split('-').map(Number);
+    return Number.isFinite(m) ? m - 1 : new Date().getMonth();
+  });
   const [monthDir, setMonthDir] = useState<number>(1);
-  const [brush, setBrush] = useState<BrushType>('day');
-  const [draftEntries, setDraftEntries] = useState<Record<string, PaintedShiftType>>({});
+  const [brush, setBrush] = useState<PaintedShiftType>('day');
+  const [draftEntries, setDraftEntries] = useState<Record<string, PaintedShiftType>>(() => ({
+    ...rota.entries,
+  }));
+  const [paintSessionSnapshot, setPaintSessionSnapshot] = useState<Record<
+    string,
+    PaintedShiftType
+  > | null>(null);
   const [draftSettings, setDraftSettings] = useState<RotaSettings>(() =>
-    cloneRotaSettings(DEFAULT_ROTA_SETTINGS)
+    cloneRotaSettings(rota.settings ?? DEFAULT_ROTA_SETTINGS)
   );
   const [history, setHistory] = useState<Array<Record<string, PaintedShiftType>>>([]);
-  const [selectedDayKey, setSelectedDayKey] = useState<string>(todayKey);
+  const [selectedDayKey, setSelectedDayKey] = useState<string>(initialFocus);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -195,13 +210,24 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
   });
 
   const isDraggingRef = useRef<boolean>(false);
+  const dragActionRef = useRef<'set' | 'remove'>('set');
   const dragSnapshotTakenRef = useRef<boolean>(false);
+  const mousePaintedDownRef = useRef<string | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const didInitialSyncRef = useRef<boolean>(open);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      didInitialSyncRef.current = false;
+      return;
+    }
+    if (didInitialSyncRef.current) {
+      didInitialSyncRef.current = false;
+      return;
+    }
     setDraftEntries({ ...rota.entries });
     setDraftSettings(cloneRotaSettings(rota.settings));
+    setPaintSessionSnapshot(null);
     setHistory([]);
     setErrorMsg(null);
     const focus = initialFocusDateKey || todayKey;
@@ -219,6 +245,10 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
     const stopDrag = () => {
       isDraggingRef.current = false;
       dragSnapshotTakenRef.current = false;
+      // Clear mouse-handled click marker after the current click event turn.
+      window.setTimeout(() => {
+        mousePaintedDownRef.current = null;
+      }, 0);
     };
     window.addEventListener('pointerup', stopDrag);
     window.addEventListener('pointercancel', stopDrag);
@@ -307,6 +337,18 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
 
   const hasUnsavedChanges = dirtyMonthKeys.length > 0 || settingsChanged;
 
+  const hasPaintSessionChanges = useMemo(() => {
+    if (!paintSessionSnapshot) return false;
+    const allDates = new Set([
+      ...Object.keys(paintSessionSnapshot),
+      ...Object.keys(draftEntries),
+    ]);
+    for (const dk of allDates) {
+      if (paintSessionSnapshot[dk] !== draftEntries[dk]) return true;
+    }
+    return false;
+  }, [paintSessionSnapshot, draftEntries]);
+
   const monthSummary = useMemo(() => {
     const counts = new Map<string, number>();
     let blank = 0;
@@ -367,6 +409,12 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
     });
   };
 
+  const paintToggleDate = (dateKey: string): 'set' | 'remove' => {
+    const action: 'set' | 'remove' = draftEntries[dateKey] === brush ? 'remove' : 'set';
+    applyShiftToDate(dateKey, action === 'remove' ? 'clear' : brush);
+    return action;
+  };
+
   const handleQuickAssignShift = (dateKey: string, shiftId: PaintedShiftType | 'clear') => {
     dragSnapshotTakenRef.current = false;
     applyShiftToDate(dateKey, shiftId);
@@ -384,21 +432,39 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
 
   const handlePointerDownCell = (dateKey: string, e: React.PointerEvent) => {
     if (mode !== 'paint') return;
-    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    // Only allow click-and-drag painting with a mouse; touch uses tap-to-paint so scrolling never paints.
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
     isDraggingRef.current = true;
     dragSnapshotTakenRef.current = false;
+    mousePaintedDownRef.current = dateKey;
     setSelectedDayKey(dateKey);
-    applyShiftToDate(dateKey, brush);
+    dragActionRef.current = paintToggleDate(dateKey);
+  };
+
+  const handleClickCell = (dateKey: string) => {
+    if (mode === 'paint') {
+      if (mousePaintedDownRef.current === dateKey) {
+        mousePaintedDownRef.current = null;
+        return;
+      }
+      dragSnapshotTakenRef.current = false;
+      setSelectedDayKey(dateKey);
+      paintToggleDate(dateKey);
+      return;
+    }
+    if (mode === 'view') {
+      handleViewClickDate(dateKey);
+    }
   };
 
   const handlePointerMoveGrid = (e: React.PointerEvent) => {
-    if (mode !== 'paint' || !isDraggingRef.current) return;
+    if (mode !== 'paint' || !isDraggingRef.current || e.pointerType !== 'mouse') return;
     const targetEl = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
     const cellEl = targetEl?.closest?.('[data-date-key]') as HTMLElement | null;
     const dk = cellEl?.getAttribute('data-date-key');
     if (dk) {
       setSelectedDayKey(dk);
-      applyShiftToDate(dk, brush);
+      applyShiftToDate(dk, dragActionRef.current === 'remove' ? 'clear' : brush);
     }
   };
 
@@ -434,9 +500,16 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
     });
   };
 
+  const handleClearPaintSession = () => {
+    if (!paintSessionSnapshot || !hasPaintSessionChanges) return;
+    setHistory((h) => [...h.slice(-24), { ...draftEntries }]);
+    setDraftEntries({ ...paintSessionSnapshot });
+  };
+
   const handleDiscard = () => {
     setDraftEntries({ ...rota.entries });
     setDraftSettings(cloneRotaSettings(rota.settings));
+    setPaintSessionSnapshot(null);
     setHistory([]);
     setErrorMsg(null);
   };
@@ -509,12 +582,12 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
   };
 
   const handleTouchStartGrid = (e: React.TouchEvent) => {
-    if (mode !== 'view' || e.touches.length !== 1) return;
+    if (mode === 'manage' || e.touches.length !== 1) return;
     swipeStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
   };
 
   const handleTouchEndGrid = (e: React.TouchEvent) => {
-    if (mode !== 'view' || !swipeStartRef.current || e.changedTouches.length !== 1) return;
+    if (mode === 'manage' || !swipeStartRef.current || e.changedTouches.length !== 1) return;
     const dx = e.changedTouches[0].clientX - swipeStartRef.current.x;
     const dy = e.changedTouches[0].clientY - swipeStartRef.current.y;
     swipeStartRef.current = null;
@@ -524,19 +597,34 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
     }
   };
 
-  const handleSave = async () => {
+  const handleSave = async (opts?: { exitPaintOnly?: boolean }) => {
     setErrorMsg(null);
     setIsSaving(true);
     try {
       await onSaveRota(draftRota, dirtyMonthKeys, settingsChanged);
       setSavedToast(true);
       setTimeout(() => setSavedToast(false), 2200);
-      if (!embedded) onClose();
+      if (opts?.exitPaintOnly) {
+        setPaintSessionSnapshot(null);
+        setMode('view');
+      } else if (!embedded) {
+        onClose();
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to save shift calendar.');
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const handleFinishPaint = async () => {
+    if (isSaving) return;
+    if (!hasUnsavedChanges) {
+      setPaintSessionSnapshot(null);
+      setMode('view');
+      return;
+    }
+    await handleSave({ exitPaintOnly: true });
   };
 
   const currentMonthKey = monthKeyFromYearMonth(viewYear, viewMonth);
@@ -545,8 +633,8 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
     <div
       className={cn(
         embedded
-          ? 'w-full flex flex-col min-h-[calc(100dvh-76px)] md:min-h-[calc(100dvh-32px)]'
-          : 'w-full max-w-6xl max-h-[94dvh] min-h-0 flex flex-col overflow-hidden system-panel-active rounded-t-3xl md:rounded-2xl'
+          ? 'relative w-full flex flex-col min-h-[calc(100dvh-52px)] md:min-h-[100dvh] pb-[calc(58px+env(safe-area-inset-bottom,0px))] md:pb-0'
+          : 'relative w-full max-w-6xl max-h-[94dvh] min-h-0 flex flex-col overflow-hidden system-panel-active rounded-t-3xl md:rounded-2xl'
       )}
     >
       {/* Ultra-slim Minimal Header Bar — Zero fluff above the calendar */}
@@ -554,7 +642,14 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
         className={cn(
           'flex items-center justify-between gap-2 shrink-0 select-none',
           embedded
-            ? 'px-3 sm:px-5 pt-2.5 pb-2 bg-[#04070f]/95 backdrop-blur-md border-b border-slate-800/75 sticky top-0 z-20'
+            ? cn(
+                'px-3 sm:px-5 pt-2.5 pb-2 bg-[#04070f]/95 backdrop-blur-md border-b border-slate-800/75 sticky top-0 z-20',
+                desktopTopRightClearance === 'timer'
+                  ? 'md:pr-36'
+                  : desktopTopRightClearance === 'ring'
+                    ? 'md:pr-20'
+                    : ''
+              )
             : 'px-4 sm:px-5 pt-3.5 pb-2.5 border-b border-slate-800/80 bg-[#050914]/95'
         )}
       >
@@ -667,25 +762,6 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
               })}
             </div>
           )}
-          {mode !== 'manage' && (
-            <TactileButton
-              onClick={() => {
-                setMode((prev) => (prev === 'paint' ? 'view' : 'paint'));
-                setDrawerOpen(false);
-              }}
-              aria-pressed={mode === 'paint'}
-              title={mode === 'paint' ? 'Finish painting' : 'Paint shifts onto dates'}
-              className={cn(
-                'h-9 px-2.5 sm:px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer',
-                mode === 'paint'
-                  ? 'border-sky-400/75 bg-gradient-to-r from-sky-500/25 to-violet-500/25 text-sky-100 shadow-[0_0_16px_-4px_rgba(56,189,248,0.65)]'
-                  : 'border-slate-800/90 bg-slate-900/75 text-slate-300 hover:border-sky-400/45 hover:text-sky-100'
-              )}
-            >
-              <Paintbrush className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{mode === 'paint' ? 'Done' : 'Paint'}</span>
-            </TactileButton>
-          )}
 
           <TactileButton
             onClick={() => {
@@ -750,100 +826,14 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
             transition={{ duration: 0.16 }}
             className="flex-1 flex flex-col min-h-0"
           >
-            {/* Opt-in Paint Mode Brush Strip (hidden in default View mode!) */}
-            <AnimatePresence initial={false}>
-              {mode === 'paint' && (
-                <motion.div
-                  key="paint-palette-bar"
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: 'auto' }}
-                  exit={{ opacity: 0, height: 0 }}
-                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                  className="overflow-hidden border-b border-sky-400/20 bg-[#070f20]/95 shrink-0"
-                >
-                  <div className="px-3 sm:px-5 py-2.5 flex flex-col gap-2">
-                    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 ios-scroll-strip">
-                      {allShifts.map((s) => {
-                        const sAccent = getShiftAccentStyles(s.color, { strong: brush === s.id });
-                        const active = brush === s.id;
-                        return (
-                          <motion.button
-                            key={s.id}
-                            type="button"
-                            whileTap={{ scale: 0.93 }}
-                            transition={snappySpring}
-                            onClick={() => setBrush(s.id)}
-                            className={cn(
-                              'h-8 pl-1.5 pr-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0',
-                              active
-                                ? 'ring-2 ring-white/80 border-transparent'
-                                : 'border-slate-800 bg-slate-900/80 text-slate-300 hover:border-slate-600'
-                            )}
-                            style={active ? sAccent.pillStyle : undefined}
-                          >
-                            {s.icon && s.icon !== 'none' ? (
-                              <span
-                                className="w-5 h-5 rounded flex items-center justify-center shrink-0"
-                                style={active ? sAccent.pillIconStyle : sAccent.badgeStyle}
-                              >
-                                <ShiftIcon iconId={s.icon} className="w-3 h-3" />
-                              </span>
-                            ) : (
-                              <span
-                                className="w-2.5 h-2.5 rounded-full ml-1 shrink-0"
-                                style={sAccent.dotStyle}
-                              />
-                            )}
-                            <span>{s.shortLabel}</span>
-                          </motion.button>
-                        );
-                      })}
-                      <motion.button
-                        type="button"
-                        whileTap={{ scale: 0.93 }}
-                        transition={snappySpring}
-                        onClick={() => setBrush('clear')}
-                        className={cn(
-                          'h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0',
-                          brush === 'clear'
-                            ? 'border-slate-200 bg-slate-800 text-white ring-2 ring-sky-400/70'
-                            : 'border-slate-800 bg-slate-900/80 text-slate-400 hover:border-slate-600'
-                        )}
-                      >
-                        <Eraser className="w-3.5 h-3.5" />
-                        <span>Clear</span>
-                      </motion.button>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                      <span className="text-slate-400">
-                        Tap or drag dates · <span className="text-slate-200">Blank = unknown</span>
-                      </span>
-                      <div className="flex items-center gap-3">
-                        <AnimatedToggleSwitch
-                          checked={autoPostCall}
-                          onChange={toggleAutoPostCall}
-                          label="Auto Post-call"
-                          accent="amber"
-                        />
-                        <TactileButton
-                          disabled={history.length === 0}
-                          onClick={handleUndo}
-                          className="inline-flex items-center gap-1 h-7 px-2 rounded-lg border border-slate-700 bg-slate-900 text-slate-200 hover:border-sky-400/50 disabled:opacity-35 cursor-pointer"
-                        >
-                          <Undo2 className="w-3 h-3" />
-                          <span>Undo</span>
-                        </TactileButton>
-                      </div>
-                    </div>
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-
             {/* Weekday Header Strip (Month View only; highlights current weekday!) */}
             {calendarView === 'month' && (
-              <div className="grid grid-cols-7 border-b border-slate-800/85 bg-[#060a14] shrink-0 select-none">
+              <div
+                className={cn(
+                  'grid grid-cols-7 border-b bg-[#060a14] shrink-0 select-none transition-colors',
+                  mode === 'paint' ? 'border-sky-400/45' : 'border-slate-800/85'
+                )}
+              >
                 {WEEKDAYS_FULL.map((wd, idx) => {
                   const isCurrentWeekday = isViewingCurrentMonth && idx === todayDowMon0;
                   return (
@@ -870,8 +860,7 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
             <div
               className={cn(
                 'flex-1 min-h-0 bg-[#04070e] select-none',
-                calendarView === 'week' ? 'overflow-y-auto overscroll-contain' : 'overflow-hidden',
-                mode === 'paint' && 'touch-none'
+                calendarView === 'week' ? 'overflow-y-auto overscroll-contain' : 'overflow-hidden'
               )}
               onPointerMove={handlePointerMoveGrid}
               onTouchStart={handleTouchStartGrid}
@@ -910,21 +899,19 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
                           key={cell.dateKey}
                           data-date-key={cell.dateKey}
                           onPointerDown={(e) => handlePointerDownCell(cell.dateKey, e)}
-                          onClick={() => {
-                            if (mode === 'view') handleViewClickDate(cell.dateKey);
-                          }}
+                          onClick={() => handleClickCell(cell.dateKey)}
                           role="button"
                           tabIndex={0}
                           onKeyDown={(e) => {
-                            if ((e.key === 'Enter' || e.key === ' ') && mode === 'view') {
+                            if (e.key === 'Enter' || e.key === ' ') {
                               e.preventDefault();
-                              handleViewClickDate(cell.dateKey);
+                              handleClickCell(cell.dateKey);
                             }
                           }}
                           className={cn(
                             'relative flex flex-col p-3 md:p-2.5 gap-2.5 text-left transition-colors cursor-pointer focus:outline-none',
                             isToday
-                              ? 'bg-gradient-to-b from-violet-500/20 via-indigo-950/35 to-[#060a14]'
+                              ? 'bg-indigo-950/35'
                               : isSelected
                                 ? 'bg-sky-950/30'
                                 : cell.isWeekend
@@ -935,7 +922,7 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
                           {isToday && (
                             <span
                               aria-hidden="true"
-                              className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-sky-400 via-violet-400 to-fuchsia-400"
+                              className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-sky-400"
                             />
                           )}
 
@@ -944,9 +931,9 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
                             <div className="flex items-center gap-2">
                               <span
                                 className={cn(
-                                  'inline-flex items-center justify-center font-mono tabular-nums text-xs sm:text-sm font-bold leading-none',
+                                  'inline-flex items-center justify-center font-mono tabular-nums text-xs sm:text-sm font-semibold leading-none',
                                   isToday
-                                    ? 'w-7 h-7 rounded-full bg-gradient-to-br from-sky-400 to-violet-500 text-slate-950 shadow-[0_0_16px_-2px_rgba(139,92,246,0.75)]'
+                                    ? 'w-7 h-7 rounded-full bg-sky-400 text-slate-950'
                                     : 'text-slate-100'
                                 )}
                               >
@@ -1058,7 +1045,7 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
                   className={cn(
                     'grid grid-cols-7 gap-px bg-slate-800/55 h-full w-full',
                     embedded
-                      ? 'min-h-[calc(100dvh-195px)] sm:min-h-[calc(100dvh-135px)]'
+                      ? 'min-h-[calc(100dvh-225px)] sm:min-h-[calc(100dvh-135px)]'
                       : 'min-h-[430px] sm:min-h-[540px]'
                   )}
                   style={{
@@ -1085,32 +1072,30 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
                         type="button"
                         data-date-key={cell.dateKey}
                         onPointerDown={(e) => handlePointerDownCell(cell.dateKey, e)}
-                        onClick={() => {
-                          if (mode === 'view') handleViewClickDate(cell.dateKey);
-                        }}
+                        onClick={() => handleClickCell(cell.dateKey)}
                         className={cn(
                           'relative flex flex-col justify-start p-1 sm:p-1.5 lg:p-2 text-left transition-colors cursor-pointer overflow-hidden group focus:outline-none',
                           isToday
-                            ? 'bg-gradient-to-b from-violet-500/24 via-indigo-950/40 to-[#060a14] hover:from-violet-500/30'
+                            ? 'bg-indigo-950/35 hover:bg-indigo-950/45'
                             : isSelected
                               ? 'bg-sky-950/35 hover:bg-sky-950/45'
                               : cell.isWeekend
                                 ? 'bg-[#050811] hover:bg-[#0c1324]'
                                 : 'bg-[#070b15] hover:bg-[#0f172b]',
-                          !cell.inMonth && 'opacity-38'
+                          !cell.inMonth && 'opacity-40'
                         )}
                       >
-                        {/* Active Selection / Today inner glow ring */}
+                        {/* Active Selection / Today hairline indicator */}
                         {isSelected && !isToday && (
                           <span
                             aria-hidden="true"
-                            className="pointer-events-none absolute inset-0 ring-1 ring-inset ring-sky-400/70"
+                            className="pointer-events-none absolute inset-0 ring-1 ring-inset ring-sky-400/65"
                           />
                         )}
                         {isToday && (
                           <span
                             aria-hidden="true"
-                            className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-sky-400 via-violet-400 to-fuchsia-400"
+                            className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-sky-400"
                           />
                         )}
 
@@ -1118,11 +1103,11 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
                         <div className="w-full flex items-center justify-center sm:justify-between gap-1 mb-1 sm:mb-1.5">
                           <span
                             className={cn(
-                              'inline-flex items-center justify-center font-mono tabular-nums leading-none transition-transform group-active:scale-95',
+                              'inline-flex items-center justify-center font-mono tabular-nums leading-none',
                               isToday
-                                ? 'w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-gradient-to-br from-sky-400 to-violet-500 text-slate-950 font-bold text-xs sm:text-sm shadow-[0_0_16px_-2px_rgba(139,92,246,0.75)]'
+                                ? 'w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-sky-400 text-slate-950 font-semibold text-xs sm:text-sm'
                                 : isFirstOfMonth
-                                  ? 'text-[11px] sm:text-xs font-bold text-slate-100 whitespace-nowrap py-0.5'
+                                  ? 'text-[11px] sm:text-xs font-semibold text-slate-100 whitespace-nowrap py-0.5'
                                   : cell.inMonth
                                     ? 'text-xs sm:text-sm font-medium text-slate-300 group-hover:text-white py-0.5'
                                     : 'text-xs sm:text-sm font-normal text-slate-500 py-0.5'
@@ -1230,7 +1215,12 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
             </div>
 
             {/* Subtle Month Summary & Totals Strip tucked BELOW the calendar */}
-            <div className="px-3 sm:px-5 py-2 border-t border-slate-800/75 bg-[#050914]/95 flex items-center gap-2 overflow-x-auto ios-scroll-strip shrink-0 text-[11px] font-mono tabular-nums">
+            <div
+              className={cn(
+                'px-3 sm:px-5 py-2 border-t border-slate-800/75 bg-[#050914]/95 flex items-center gap-2 overflow-x-auto ios-scroll-strip shrink-0 text-[11px] font-mono tabular-nums',
+                embedded && 'pr-20 md:pr-24'
+              )}
+            >
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2.5 py-0.5 text-sky-100 shrink-0">
                 <span className="font-bold">{formatDurationHours(monthSummary.totalShiftMinutes)}</span>
                 <span className="text-sky-300/80">worked</span>
@@ -1286,9 +1276,9 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
         </div>
       )}
 
-      {/* Floating Glass Save / Discard Bar — appears ONLY when unsaved changes or saved toast! */}
+      {/* Floating Glass Save / Discard Bar — appears when unsaved changes exist outside Paint mode */}
       <AnimatePresence>
-        {(hasUnsavedChanges || savedToast || !embedded) && (
+        {mode !== 'paint' && (hasUnsavedChanges || savedToast || !embedded) && (
           <motion.div
             key="calendar-action-bar"
             initial={{ opacity: 0, y: 18 }}
@@ -1340,6 +1330,181 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Floating Round Paint Button & Smooth Sliding Shift Dock */}
+      {mode !== 'manage' && (
+        <div
+          className={cn(
+            'z-40 flex flex-col items-end gap-2 pointer-events-none transition-opacity duration-150',
+            embedded
+              ? 'fixed right-3.5 md:right-6 bottom-[calc(4.35rem+env(safe-area-inset-bottom,0px))] md:bottom-6'
+              : 'absolute right-3.5 sm:right-5 bottom-16',
+            drawerOpen && 'opacity-0 pointer-events-none'
+          )}
+        >
+          {/* Optional contextual Auto Post-call chip when 24h Call brush is active */}
+          <AnimatePresence>
+            {mode === 'paint' && brush === 'call_24h' && (
+              <motion.div
+                key="auto-post-call-chip"
+                initial={{ opacity: 0, y: 8, scale: 0.94 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 8, scale: 0.94 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                className="pointer-events-auto rounded-full border border-amber-400/35 bg-[#081122]/94 backdrop-blur-xl px-3 py-1.5 shadow-[0_10px_28px_-8px_rgba(0,0,0,0.85)]"
+              >
+                <AnimatedToggleSwitch
+                  checked={autoPostCall}
+                  onChange={toggleAutoPostCall}
+                  label="Auto Post-call"
+                  accent="amber"
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <AnimatePresence mode="wait" initial={false}>
+            {mode === 'paint' ? (
+              <motion.div
+                key="paint-floating-dock"
+                role="toolbar"
+                aria-label="Shift paint brush dock"
+                initial={{ opacity: 0, x: 24, scale: 0.88 }}
+                animate={{ opacity: 1, x: 0, scale: 1 }}
+                exit={{ opacity: 0, x: 24, scale: 0.88 }}
+                transition={snappySpring}
+                style={{ transformOrigin: 'right center' }}
+                className={cn(
+                  'pointer-events-auto flex items-center gap-1.5 pl-2 pr-1.5 py-1.5 rounded-full',
+                  'max-w-[calc(100vw-1.75rem)] md:max-w-[min(88vw,740px)]',
+                  'border border-sky-400/35 bg-[#070f20]/94 backdrop-blur-xl',
+                  'shadow-[0_14px_40px_-8px_rgba(0,0,0,0.92),0_0_24px_-8px_rgba(56,189,248,0.35)]'
+                )}
+              >
+                {/* Scrollable Shift Picker Strip */}
+                <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto ios-scroll-strip pr-1">
+                  {allShifts.map((s) => {
+                    const active = brush === s.id;
+                    const sAccent = getShiftAccentStyles(s.color, { strong: active });
+                    return (
+                      <motion.button
+                        key={s.id}
+                        type="button"
+                        whileTap={{ scale: 0.92 }}
+                        transition={snappySpring}
+                        onClick={() => setBrush(s.id)}
+                        aria-pressed={active}
+                        className={cn(
+                          'h-9 pl-1.5 pr-2.5 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0',
+                          active
+                            ? 'ring-2 ring-white/85 border-transparent'
+                            : 'border-slate-700/80 bg-slate-900/80 text-slate-300 hover:border-slate-500'
+                        )}
+                        style={active ? sAccent.pillStyle : undefined}
+                      >
+                        {s.icon && s.icon !== 'none' ? (
+                          <span
+                            className="w-5 h-5 rounded-full flex items-center justify-center shrink-0"
+                            style={active ? sAccent.pillIconStyle : sAccent.badgeStyle}
+                          >
+                            <ShiftIcon iconId={s.icon} className="w-3 h-3" />
+                          </span>
+                        ) : (
+                          <span
+                            className="w-2.5 h-2.5 rounded-full ml-1 shrink-0"
+                            style={sAccent.dotStyle}
+                          />
+                        )}
+                        <span>{s.shortLabel}</span>
+                      </motion.button>
+                    );
+                  })}
+                </div>
+
+                <span className="h-6 w-px bg-slate-700/80 shrink-0" aria-hidden="true" />
+
+                {/* Clear changes from this painting session only */}
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.9 }}
+                  transition={snappySpring}
+                  disabled={!hasPaintSessionChanges}
+                  onClick={handleClearPaintSession}
+                  aria-label="Clear changes from this paint session"
+                  title="Clear this session's changes (keeps approved rotas)"
+                  className="h-9 px-2.5 rounded-full flex items-center gap-1 shrink-0 border border-slate-700/80 bg-slate-900/85 text-[11px] font-semibold text-slate-200 hover:border-rose-400/50 hover:text-rose-200 hover:bg-rose-500/10 disabled:opacity-30 disabled:pointer-events-none cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  <Eraser className="w-3.5 h-3.5" />
+                  <span>Clear</span>
+                </motion.button>
+
+                {/* Undo last tap */}
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.9 }}
+                  transition={snappySpring}
+                  disabled={history.length === 0}
+                  onClick={handleUndo}
+                  aria-label="Undo last change"
+                  title="Undo"
+                  className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 border border-slate-700/80 bg-slate-900/85 text-slate-200 hover:border-sky-400/50 hover:text-sky-100 disabled:opacity-30 disabled:pointer-events-none cursor-pointer transition-colors"
+                >
+                  <Undo2 className="w-4 h-4" />
+                </motion.button>
+
+                {/* Save & Stop Painting (Tick) */}
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.9 }}
+                  transition={snappySpring}
+                  disabled={isSaving}
+                  onClick={() => void handleFinishPaint()}
+                  aria-label={hasUnsavedChanges ? 'Save rotas and finish painting' : 'Finish painting'}
+                  title={hasUnsavedChanges ? 'Save rotas & stop painting' : 'Done painting'}
+                  className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 bg-sky-400 text-slate-950 hover:bg-sky-300 disabled:opacity-60 shadow-[0_0_16px_-3px_rgba(56,189,248,0.8)] cursor-pointer transition-colors"
+                >
+                  {isSaving ? (
+                    <span className="w-4 h-4 rounded-full border-2 border-slate-950/35 border-t-slate-950 animate-spin" />
+                  ) : (
+                    <Check className="w-5 h-5" strokeWidth={2.75} />
+                  )}
+                </motion.button>
+              </motion.div>
+            ) : (
+              <motion.button
+                key="paint-fab-trigger"
+                type="button"
+                initial={{ opacity: 0, scale: 0.8 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.8 }}
+                whileHover={{ scale: 1.06 }}
+                whileTap={{ scale: 0.9 }}
+                transition={snappySpring}
+                onClick={() => {
+                  setDrawerOpen(false);
+                  setPaintSessionSnapshot({ ...draftEntries });
+                  setMode('paint');
+                }}
+                aria-label="Paint shifts onto calendar"
+                title="Paint shifts (tap dates)"
+                className={cn(
+                  'pointer-events-auto relative w-12 h-12 rounded-full flex items-center justify-center cursor-pointer',
+                  'border border-sky-400/45 bg-[#0a1326]/92 backdrop-blur-xl text-sky-200 hover:text-white hover:border-sky-300/75',
+                  'shadow-[0_10px_28px_-6px_rgba(2,6,23,0.92),0_0_18px_-6px_rgba(56,189,248,0.5)] transition-colors'
+                )}
+              >
+                <Paintbrush className="w-5 h-5" />
+                {hasUnsavedChanges && (
+                  <span
+                    className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-sky-400 ring-2 ring-[#0a1326]"
+                    aria-hidden="true"
+                  />
+                )}
+              </motion.button>
+            )}
+          </AnimatePresence>
+        </div>
+      )}
 
       {/* Day Detail Drawer (View mode) */}
       <CalendarDayDrawer

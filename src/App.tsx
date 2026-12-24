@@ -185,14 +185,18 @@ import {
   getOverdueGoalTasks,
   SplitTaskSessionDraft,
 } from './lib/goalRescheduleUtils';
-import { formatCountdown, PenaltyModal } from './components/PenaltyModal';
+import { PenaltyModal } from './components/PenaltyModal';
+import {
+  isMissedQuestIndicatorVisible,
+  MissedQuestRingIndicator,
+} from './components/MissedQuestRingIndicator';
 import { MonthlyStatusWindowCard, WeeklyEvaluationCard } from './components/EvaluationCards';
 import { LoginGateView } from './components/LoginGateView';
 import { WelcomeOnboardingView } from './components/WelcomeOnboardingView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { SystemNotificationHost } from './components/SystemNotificationHost';
 import {
-  CompressedHunterCard,
+  CompactAttributesSummary,
   FullHunterCard,
 } from './components/HunterStatusSection';
 import { ShiftCalendarModal } from './components/ShiftCalendarModal';
@@ -200,7 +204,7 @@ import { ShiftIcon } from './lib/shiftIcons';
 import { RebalanceProposalModal } from './components/RebalanceProposalModal';
 import { RecurringHabitsModal } from './components/RecurringHabitsModal';
 import { GoalUnitProgressSection } from './components/GoalUnitProgressSection';
-import { CommandNavigation, CommandTab } from './components/CommandNavigation';
+import { CommandNavigation, CommandTab, SIDEBAR_SPRING } from './components/CommandNavigation';
 import { HunterCommandBanner } from './components/HunterCommandBanner';
 import { DailyProgressPanel } from './components/DailyProgressPanel';
 import { QuestBoardSection } from './components/QuestBoardSection';
@@ -429,6 +433,20 @@ export default function App() {
       return false;
     }
   });
+  const [sidebarExpanded, setSidebarExpanded] = useState<boolean>(() => !sidebarAutoCollapse);
+  const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 768px)').matches
+      : true
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(min-width: 768px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktopViewport(e.matches);
+    setIsDesktopViewport(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
   const toggleSidebarAutoCollapse = () => {
     setSidebarAutoCollapse((prev) => {
       const next = !prev;
@@ -439,6 +457,14 @@ export default function App() {
       }
       return next;
     });
+  };
+  const openDayQuestsFromCalendar = (dk: string) => {
+    setSelectedDate(dk);
+    const dTarget = new Date(`${dk}T00:00:00`);
+    const dToday = new Date(`${getLocalDateKey()}T00:00:00`);
+    const diffDays = Math.floor((dTarget.getTime() - dToday.getTime()) / 86400000);
+    setQuestWeekOffset(diffDays > 0 ? Math.floor(diffDays / 7) : 0);
+    setActiveTab('quests');
   };
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -1716,14 +1742,6 @@ export default function App() {
   const todayPendingTasks = todayAllTasks.filter((t) => !t.completed);
   const todayCompletedCount = todayAllTasks.filter((t) => t.completed).length;
 
-  const selectedDatePotentialPenalty = Math.min(
-    1000,
-    pendingSelectedTasks.reduce(
-      (sum, t) => sum + DIFFICULTY_TABLE[t.difficulty].penaltyXpLoss,
-      0
-    )
-  );
-
   const rankProgressPct = rankAdvancement.rankProgressPercent;
 
   const handleCompleteTask = async (task: DailyTask) => {
@@ -2437,10 +2455,11 @@ export default function App() {
     }
   };
 
-  const handleQuickAddTask = async (e: React.FormEvent) => {
+  const handleQuickAddTask = async (e: React.FormEvent, explicitDateKey?: string) => {
     e.preventDefault();
     const cleanTitle = quickTaskTitle.trim();
     if (!cleanTitle) return;
+    const targetDateKey = explicitDateKey || selectedDate;
 
     if (quickQuestType === 'side') {
       const resolvedStat =
@@ -2453,7 +2472,7 @@ export default function App() {
           questType: 'side',
           title: cleanTitle,
           difficulty: quickTaskDifficulty,
-          scheduledDate: selectedDate,
+          scheduledDate: targetDateKey,
           isRecoveryQuest: false,
           primaryStat: resolvedStat,
         });
@@ -2464,7 +2483,7 @@ export default function App() {
           questType: 'side',
           title: cleanTitle,
           difficulty: quickTaskDifficulty,
-          scheduledDate: selectedDate,
+          scheduledDate: targetDateKey,
           completed: false,
           isRecoveryQuest: false,
           primaryStat: resolvedStat,
@@ -2502,7 +2521,7 @@ export default function App() {
         questType: 'main',
         title: cleanTitle,
         difficulty: quickTaskDifficulty,
-        scheduledDate: selectedDate,
+        scheduledDate: targetDateKey,
         isRecoveryQuest: false,
         primaryStat: resolvedStat,
       });
@@ -2513,7 +2532,7 @@ export default function App() {
         questType: 'main',
         title: cleanTitle,
         difficulty: quickTaskDifficulty,
-        scheduledDate: selectedDate,
+        scheduledDate: targetDateKey,
         completed: false,
         isRecoveryQuest: false,
         primaryStat: resolvedStat,
@@ -3811,16 +3830,22 @@ export default function App() {
   const todaySidePending = todayPendingTasks.filter((t) => getTaskQuestType(t) === 'side');
   const todayCompletedTasks = todayAllTasks.filter((t) => t.completed);
   const todayAvailability = computeDayAvailability({ dateKey: todayKey, rota });
-  const todayPotentialPenalty = Math.min(
-    profile.totalXp,
-    todayPendingTasks.reduce((sum, t) => sum + DIFFICULTY_TABLE[t.difficulty].penaltyXpLoss, 0)
-  );
   const activeHabitsCount = habits.filter((h) => !h.paused).length;
   const hasPenaltyAlert =
     profile.penalty?.mode === 'choice' ||
     profile.penalty?.mode === 'dimension' ||
     profile.penalty?.mode === 'warning' ||
     Boolean(profile.penalty?.active);
+
+  const penaltyIndicatorVisible = isMissedQuestIndicatorVisible(profile.penalty);
+  const calendarDesktopTopRightClearance: 'none' | 'ring' | 'timer' = !penaltyIndicatorVisible
+    ? 'none'
+    : profile.penalty?.mode === 'dimension'
+      ? 'timer'
+      : 'ring';
+
+  const tabEnterTransition = { duration: 0.24, ease: [0.22, 1, 0.36, 1] as const };
+  const tabExitTransition = { duration: 0.16, ease: [0.4, 0, 1, 1] as const };
 
   return (
     <MotionConfig reducedMotion="user">
@@ -3837,143 +3862,57 @@ export default function App() {
           hasPenaltyAlert={hasPenaltyAlert}
           autoCollapse={sidebarAutoCollapse}
           onToggleAutoCollapse={toggleSidebarAutoCollapse}
+          onExpandedChange={setSidebarExpanded}
+          mobileTopBarRight={
+            <MissedQuestRingIndicator
+              variant="mobile-header"
+              penalty={profile.penalty}
+              totalXp={profile.totalXp}
+              streakShields={profile.streakShields}
+              dimensionSecondsLeft={dimensionSecondsLeft}
+              activeTab={activeTab}
+              onOpenPenaltyModal={() => setPenaltyModalOpen(true)}
+              onAbandonDimension={handleAbandonDimension}
+            />
+          }
         />
 
-        <div
-          className={`min-h-[100dvh] transition-[padding] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-            sidebarAutoCollapse ? 'md:pl-[72px]' : 'md:pl-[240px]'
-          }`}
+        <MissedQuestRingIndicator
+          variant="desktop-fixed"
+          penalty={profile.penalty}
+          totalXp={profile.totalXp}
+          streakShields={profile.streakShields}
+          dimensionSecondsLeft={dimensionSecondsLeft}
+          activeTab={activeTab}
+          onOpenPenaltyModal={() => setPenaltyModalOpen(true)}
+          onAbandonDimension={handleAbandonDimension}
+        />
+
+        <motion.div
+          initial={false}
+          animate={{
+            paddingLeft: isDesktopViewport ? (sidebarExpanded ? 240 : 72) : 0,
+          }}
+          transition={SIDEBAR_SPRING}
+          className="min-h-[100dvh]"
         >
-          <main
-            className={
-              activeTab === 'calendar'
-                ? 'w-full min-h-[calc(100dvh-76px)] md:min-h-[100dvh] px-0 pt-0 pb-0'
-                : 'max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 pb-8 space-y-6'
-            }
-          >
-            {/* Warning State (1 or 2 missed quests accumulated) */}
-            {activeTab !== 'hunter' && activeTab !== 'calendar' && profile.penalty?.mode === 'warning' && (
-              <section className="rounded-2xl border border-amber-500/35 bg-amber-950/25 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2.5 text-amber-200">
-                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span>
-                    Missed Quest Counter:{' '}
-                    <strong className="font-mono text-amber-300">
-                      {profile.penalty.missedTasksCount} / 3
-                    </strong>{' '}
-                    ({profile.penalty.pendingPenaltyXp ?? 0} XP at stake). Missing 3 pending quests triggers XP Deduction or the Penalty Dimension.
-                  </span>
-                </div>
-                <span className="font-mono text-amber-300/90 tabular-nums shrink-0">
-                  {3 - profile.penalty.missedTasksCount} remaining
-                </span>
-              </section>
-            )}
-
-            {/* Choice State (3 missed quests reached -> open 2-option judgment) */}
-            {profile.penalty?.mode === 'choice' && (
-              <section className="rounded-2xl border border-rose-500/50 bg-rose-950/40 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-start gap-3">
-                  <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
-                    <h2 className="text-sm font-semibold text-rose-200">
-                      3 Missed Quests Reached · Judgment Required
-                    </h2>
-                    <p className="text-xs sm:text-sm text-rose-200/80">
-                      Choose between deducting{' '}
-                      <span className="font-mono font-semibold text-rose-100">
-                        -{Math.min(profile.totalXp, profile.penalty.pendingPenaltyXp ?? 0)} XP
-                      </span>{' '}
-                      or entering the Penalty Dimension.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPenaltyModalOpen(true)}
-                  className="min-h-[44px] px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-slate-950 font-semibold text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  Open Penalty Choice
-                </button>
-              </section>
-            )}
-
-            {/* Penalty Dimension Active Card */}
-            {profile.penalty?.mode === 'dimension' && (
-              <section className="rounded-2xl border border-rose-500/50 bg-rose-950/35 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-start gap-3">
-                  <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <h2 className="text-sm sm:text-base font-semibold text-rose-200">
-                        Penalty Dimension Active · 30-Minute Trial
-                      </h2>
-                      <span className="inline-flex items-center gap-1 font-mono text-xs font-bold text-amber-200 tabular-nums">
-                        <Clock className="w-3.5 h-3.5 text-amber-400" />
-                        {formatCountdown(dimensionSecondsLeft)}
-                      </span>
-                    </div>
-                    <p className="text-xs text-rose-200/80">
-                      Normal quest XP is halved. Clear a System Task, Fixed Task, or Partner Task before the timer hits 00:00 or -
-                      {Math.min(profile.totalXp, profile.penalty.pendingPenaltyXp ?? 0)} XP will be deducted.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => void handleAbandonDimension()}
-                    className="min-h-[44px] px-3.5 py-2 rounded-xl border border-rose-500/50 bg-rose-950/60 text-rose-200 text-xs font-semibold hover:bg-rose-600 hover:text-white transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    Abandon (-{Math.min(profile.totalXp, profile.penalty.pendingPenaltyXp ?? 0)} XP)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPenaltyModalOpen(true)}
-                    className="min-h-[44px] px-4 py-2 rounded-xl system-btn-primary text-xs font-semibold whitespace-nowrap cursor-pointer"
-                  >
-                    Open Penalty Dimension
-                  </button>
-                </div>
-              </section>
-            )}
-
-            {/* Legacy Recovery Penalty Banner */}
-            {profile.penalty?.active &&
-              profile.penalty.mode !== 'choice' &&
-              profile.penalty.mode !== 'dimension' && (
-                <section className="rounded-2xl border border-rose-500/45 bg-rose-950/35 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="flex items-start gap-3">
-                    <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
-                    <div className="space-y-1">
-                      <h2 className="text-sm font-semibold text-rose-200">
-                        Penalty Quest Active · XP Gains Halved (50%)
-                      </h2>
-                      <p className="text-xs sm:text-sm text-rose-200/80">
-                        {profile.penalty.reason} (-{profile.penalty.xpDeducted} XP lost). Complete{' '}
-                        <span className="font-mono font-semibold text-rose-100">
-                          {profile.penalty.recoveryTarget - profile.penalty.recoveryCompleted}
-                        </span>{' '}
-                        task(s) to clear the penalty and recover 50% of lost XP.
-                      </p>
-                    </div>
-                  </div>
-                  <span className="font-mono text-xs font-semibold text-rose-300 tabular-nums shrink-0">
-                    Recovery {profile.penalty.recoveryCompleted}/{profile.penalty.recoveryTarget}
-                  </span>
-                </section>
-              )}
-
-            <AnimatePresence mode="wait">
+          <main className="w-full">
+            <AnimatePresence
+              mode="wait"
+              initial={false}
+              onExitComplete={() => {
+                if (typeof window !== 'undefined' && window.scrollY > 0) {
+                  window.scrollTo(0, 0);
+                }
+              }}
+            >
               {activeTab === 'hunter' && (
                 <motion.div
                   key="tab-hunter"
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.16, ease: 'easeOut' }}
-                  className="space-y-6"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0, transition: tabEnterTransition }}
+                  exit={{ opacity: 0, y: -6, transition: tabExitTransition }}
+                  className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 pb-8 space-y-6"
                 >
                   <HunterCommandBanner
                     profile={profile}
@@ -4022,15 +3961,12 @@ export default function App() {
                         totalCount={todayAllTasks.length}
                         mainPendingCount={todayMainPending.length}
                         sidePendingCount={todaySidePending.length}
-                        potentialPenaltyXp={todayPotentialPenalty}
                         profile={profile}
                         todayAvailability={todayAvailability}
                         rotaSettings={rota.settings}
                         activeHabitsCount={activeHabitsCount}
-                        dimensionSecondsLeft={dimensionSecondsLeft}
                         onOpenCalendar={() => setActiveTab('calendar')}
                         onOpenHabits={() => setActiveTab('habits')}
-                        onOpenPenaltyModal={() => setPenaltyModalOpen(true)}
                       />
                     </div>
 
@@ -4056,7 +3992,7 @@ export default function App() {
                         onChangeQuickTaskDifficulty={setQuickTaskDifficulty}
                         quickTaskStat={quickTaskStat}
                         onChangeQuickTaskStat={setQuickTaskStat}
-                        onSubmitQuickAdd={handleQuickAddTask}
+                        onSubmitQuickAdd={(e) => void handleQuickAddTask(e, todayKey)}
                         onCompleteTask={handleCompleteTask}
                         onTogglePinTask={(t) => void handleTogglePinTask(t)}
                         onOpenSplitTask={(t) => setSplitTargetTask(t)}
@@ -4069,35 +4005,11 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="pt-2">
-                    <FullHunterCard
-                      profile={profile}
-                      tasks={tasks}
-                      goals={goals}
-                      todayCompletedCount={todayCompletedCount}
-                      todayTotalCount={todayAllTasks.length}
-                      isCloudMode={isCloudMode}
-                      authReady={authReady}
-                      aiInFlight={aiInFlight}
-                      aiQuotaReached={aiQuotaReached}
-                      pulsedStat={pulsedStat}
-                      onOpenProfile={() => setActiveTab('profile')}
-                      onRequestBriefing={handleRequestBriefing}
-                      onOpenEodCheckIn={handleQuickPushTest}
-                      onRunMonthlyEvaluation={() => void handleRunMonthlyEvaluationManual()}
-                      onSignIn={handleSignIn}
-                      onOpenShare={() => setShareOpen(true)}
-                      onEquipTitle={(newTitle) =>
-                        void handleUpdateSettings({
-                          displayName: profile.displayName,
-                          equippedTitle: newTitle,
-                          avatarId: normalizeAvatarId(profile.avatarId),
-                          notificationPrefs: profile.notificationPrefs,
-                        })
-                      }
-                      onOpenPenaltyModal={() => setPenaltyModalOpen(true)}
-                    />
-                  </div>
+                  <CompactAttributesSummary
+                    profile={profile}
+                    pulsedStat={pulsedStat}
+                    onOpenFullBreakdown={() => setActiveTab('profile')}
+                  />
                 </motion.div>
               )}
 
@@ -4105,11 +4017,10 @@ export default function App() {
         {activeTab === 'quests' && (
           <motion.section
             key="tab-quests"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.16, ease: 'easeOut' }}
-            className="space-y-6"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0, transition: tabEnterTransition }}
+            exit={{ opacity: 0, y: -6, transition: tabExitTransition }}
+            className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 pb-8 space-y-6"
           >
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
               <div>
@@ -4144,11 +4055,6 @@ export default function App() {
                       </>
                     )}
                     <span className="font-semibold text-slate-200">{shiftDef.label}</span>
-                    <span className="text-slate-600" aria-hidden="true">·</span>
-                    <span>
-                      {selectedAvail.availableMinutes}m free
-                      {selectedAvail.lightReviewOnly ? ' (light)' : ''}
-                    </span>
                   </div>
                 );
               })()}
@@ -4314,24 +4220,6 @@ export default function App() {
               </div>
             </div>
 
-            {pendingSelectedTasks.length > 0 && (
-              <div className="rounded-xl border border-rose-500/25 bg-rose-950/18 px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2 text-rose-200/90">
-                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-                  <span>
-                    Missing 3 pending quests triggers XP deduction (
-                    <strong className="font-mono text-rose-300">
-                      -{selectedDatePotentialPenalty} XP
-                    </strong>{' '}
-                    at risk here) or the Penalty Dimension.
-                  </span>
-                </div>
-                <span className="font-mono text-slate-400 tabular-nums shrink-0">
-                  {profile.streakShields} Shield{profile.streakShields === 1 ? '' : 's'}
-                </span>
-              </div>
-            )}
-
             <QuestBoardSection
               layoutIdPrefix="quests"
               profile={profile}
@@ -4353,7 +4241,7 @@ export default function App() {
               onChangeQuickTaskDifficulty={setQuickTaskDifficulty}
               quickTaskStat={quickTaskStat}
               onChangeQuickTaskStat={setQuickTaskStat}
-              onSubmitQuickAdd={handleQuickAddTask}
+              onSubmitQuickAdd={(e) => void handleQuickAddTask(e, selectedDate)}
               onCompleteTask={handleCompleteTask}
               onTogglePinTask={(t) => void handleTogglePinTask(t)}
               onOpenSplitTask={(t) => setSplitTargetTask(t)}
@@ -4370,23 +4258,20 @@ export default function App() {
           <motion.section
             key="tab-calendar"
             initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.14, ease: 'easeOut' }}
-            className="w-full"
+            animate={{ opacity: 1, transition: tabEnterTransition }}
+            exit={{ opacity: 0, transition: tabExitTransition }}
+            className="w-full min-h-[calc(100dvh-76px)] md:min-h-[100dvh]"
           >
             <ShiftCalendarModal
               open
               embedded
+              desktopTopRightClearance={calendarDesktopTopRightClearance}
               onClose={() => {}}
               todayKey={todayKey}
               rota={rota}
               tasks={tasks}
               initialFocusDateKey={selectedDate}
-              onOpenDayQuests={(dk) => {
-                setSelectedDate(dk);
-                setActiveTab('quests');
-              }}
+              onOpenDayQuests={openDayQuestsFromCalendar}
               onSaveRota={handleSaveRota}
             />
           </motion.section>
@@ -4396,11 +4281,10 @@ export default function App() {
         {activeTab === 'habits' && (
           <motion.section
             key="tab-habits"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.16, ease: 'easeOut' }}
-            className="space-y-5"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0, transition: tabEnterTransition }}
+            exit={{ opacity: 0, y: -6, transition: tabExitTransition }}
+            className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 pb-8 space-y-5"
           >
             <div>
               <h1 className="font-display text-2xl font-bold text-slate-50 tracking-tight">
@@ -4428,11 +4312,10 @@ export default function App() {
         {activeTab === 'goals' && (
           <motion.section
             key="tab-goals"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.16, ease: 'easeOut' }}
-            className="space-y-6"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0, transition: tabEnterTransition }}
+            exit={{ opacity: 0, y: -6, transition: tabExitTransition }}
+            className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 pb-8 space-y-6"
           >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
@@ -4717,11 +4600,10 @@ export default function App() {
         {activeTab === 'rewards' && (
           <motion.div
             key="tab-rewards"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.16, ease: 'easeOut' }}
-            className="space-y-5"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0, transition: tabEnterTransition }}
+            exit={{ opacity: 0, y: -6, transition: tabExitTransition }}
+            className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 pb-8 space-y-5"
           >
             <div>
               <h1 className="font-display text-2xl font-bold text-slate-50 tracking-tight">
@@ -4746,20 +4628,46 @@ export default function App() {
         {activeTab === 'profile' && (
           <motion.div
             key="tab-profile"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.16, ease: 'easeOut' }}
-            className="space-y-5"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0, transition: tabEnterTransition }}
+            exit={{ opacity: 0, y: -6, transition: tabExitTransition }}
+            className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 pb-8 space-y-5"
           >
             <div>
-              <h1 className="font-display text-2xl font-bold text-slate-50 tracking-tight">
+              <h1 className="font-display text-2xl font-semibold text-slate-50 tracking-tight">
                 Profile
               </h1>
               <p className="text-sm text-slate-400 mt-0.5">
-                Hunter settings, badges, notifications, and cloud sync.
+                Full status breakdown, hunter settings, badges, notifications, and cloud sync.
               </p>
             </div>
+            <FullHunterCard
+              profile={profile}
+              tasks={tasks}
+              goals={goals}
+              todayCompletedCount={todayCompletedCount}
+              todayTotalCount={todayAllTasks.length}
+              isCloudMode={isCloudMode}
+              authReady={authReady}
+              aiInFlight={aiInFlight}
+              aiQuotaReached={aiQuotaReached}
+              pulsedStat={pulsedStat}
+              onOpenProfile={() => setActiveTab('profile')}
+              onRequestBriefing={handleRequestBriefing}
+              onOpenEodCheckIn={handleQuickPushTest}
+              onRunMonthlyEvaluation={() => void handleRunMonthlyEvaluationManual()}
+              onSignIn={handleSignIn}
+              onOpenShare={() => setShareOpen(true)}
+              onEquipTitle={(newTitle) =>
+                void handleUpdateSettings({
+                  displayName: profile.displayName,
+                  equippedTitle: newTitle,
+                  avatarId: normalizeAvatarId(profile.avatarId),
+                  notificationPrefs: profile.notificationPrefs,
+                })
+              }
+              onOpenPenaltyModal={() => setPenaltyModalOpen(true)}
+            />
             <ProfileBadgesView
               profile={profile}
               notificationPrefs={profile.notificationPrefs}
@@ -4784,7 +4692,7 @@ export default function App() {
         )}
             </AnimatePresence>
           </main>
-        </div>
+        </motion.div>
 
       <GoalPlannerModal
         open={plannerOpen}
@@ -4807,10 +4715,7 @@ export default function App() {
         rota={rota}
         tasks={tasks}
         initialFocusDateKey={selectedDate}
-        onOpenDayQuests={(dk) => {
-          setSelectedDate(dk);
-          setActiveTab('quests');
-        }}
+        onOpenDayQuests={openDayQuestsFromCalendar}
         onSaveRota={handleSaveRota}
       />
 

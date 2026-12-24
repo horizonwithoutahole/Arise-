@@ -1,9 +1,7 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect } from 'react';
 import {
   AnimatePresence,
   motion,
-  useMotionTemplate,
-  useMotionValue,
   type HTMLMotionProps,
 } from 'motion/react';
 import { ChevronDown } from 'lucide-react';
@@ -11,25 +9,21 @@ import { cn } from '../lib/cn';
 import { drawerSpring, gentleFade, snappySpring, tabSlideSpring } from '../lib/motionPresets';
 
 /* -------------------------------------------------------------------------- */
-/* Tactile Button (crisp press compression & subtle hover feedback)            */
+/* Tactile Button (subtle press feedback, zero bouncy hover scale)             */
 /* -------------------------------------------------------------------------- */
 export interface TactileButtonProps extends HTMLMotionProps<'button'> {
   lift?: boolean;
 }
 
 export const TactileButton = React.forwardRef<HTMLButtonElement, TactileButtonProps>(
-  ({ className, lift = false, disabled, type = 'button', whileHover, whileTap, ...rest }, ref) => (
+  ({ className, lift: _lift = false, disabled, type = 'button', whileHover, whileTap, ...rest }, ref) => (
     <motion.button
       ref={ref}
       type={type}
       disabled={disabled}
-      whileHover={
-        disabled
-          ? undefined
-          : (whileHover ?? (lift ? { y: -1, scale: 1.01 } : { scale: 1.015 }))
-      }
-      whileTap={disabled ? undefined : (whileTap ?? { scale: 0.96 })}
-      transition={snappySpring}
+      whileHover={disabled ? undefined : whileHover}
+      whileTap={disabled ? undefined : (whileTap ?? { scale: 0.98 })}
+      transition={{ duration: 0.12, ease: [0.22, 1, 0.36, 1] }}
       className={className}
       {...rest}
     />
@@ -49,12 +43,12 @@ export const IconActionButton = React.forwardRef<HTMLButtonElement, IconActionBu
   ({ className, kick = 'none', disabled, type = 'button', children, ...rest }, ref) => {
     const hoverAnim =
       disabled || kick === 'none'
-        ? { scale: 1.08 }
+        ? undefined
         : kick === 'up'
-          ? { y: -1.5, scale: 1.08 }
+          ? { y: -1 }
           : kick === 'tilt'
-            ? { rotate: -8, scale: 1.08 }
-            : { rotate: 90, scale: 1.06 };
+            ? { rotate: -6 }
+            : { rotate: 45 };
 
     return (
       <motion.button
@@ -62,8 +56,8 @@ export const IconActionButton = React.forwardRef<HTMLButtonElement, IconActionBu
         type={type}
         disabled={disabled}
         whileHover={disabled ? undefined : hoverAnim}
-        whileTap={disabled ? undefined : { scale: 0.88 }}
-        transition={snappySpring}
+        whileTap={disabled ? undefined : { scale: 0.92 }}
+        transition={{ duration: 0.12, ease: [0.22, 1, 0.36, 1] }}
         className={cn(
           'inline-flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed',
           className
@@ -92,10 +86,10 @@ interface AnimatedToggleSwitchProps {
 }
 
 const TOGGLE_ACCENT_STYLES: Record<NonNullable<AnimatedToggleSwitchProps['accent']>, string> = {
-  sky: 'bg-sky-500/85 border-sky-300/60 shadow-[0_0_12px_-2px_rgba(56,189,248,0.65)]',
-  violet: 'bg-violet-500/85 border-violet-300/60 shadow-[0_0_12px_-2px_rgba(168,85,247,0.65)]',
-  amber: 'bg-amber-500/85 border-amber-300/60 shadow-[0_0_12px_-2px_rgba(245,158,11,0.65)]',
-  emerald: 'bg-emerald-500/85 border-emerald-300/60 shadow-[0_0_12px_-2px_rgba(16,185,129,0.65)]',
+  sky: 'bg-sky-500/80 border-sky-400/50',
+  violet: 'bg-violet-500/80 border-violet-400/50',
+  amber: 'bg-amber-500/80 border-amber-400/50',
+  emerald: 'bg-emerald-500/80 border-emerald-400/50',
 };
 
 export const AnimatedToggleSwitch: React.FC<AnimatedToggleSwitchProps> = ({
@@ -272,7 +266,7 @@ export function SegmentedControl<T extends string>({
                 layoutId={layoutId}
                 transition={tabSlideSpring}
                 className={cn(
-                  'absolute inset-0 rounded-lg bg-gradient-to-r from-sky-500/22 via-sky-500/14 to-violet-500/18 border border-sky-400/40 shadow-[0_0_18px_-8px_rgba(56,189,248,0.6)]',
+                  'absolute inset-0 rounded-lg bg-slate-800/85 border border-slate-700/80',
                   activeClassName
                 )}
                 aria-hidden="true"
@@ -449,7 +443,7 @@ export const AnimatedDrawer: React.FC<AnimatedDrawerProps> = ({
 };
 
 /* -------------------------------------------------------------------------- */
-/* Spotlight Card (pointer-tracking icy-cyan edge sheen inspired by Magic UI)  */
+/* Surface Container (clean obsidian card wrapper, zero pointer glow)          */
 /* -------------------------------------------------------------------------- */
 interface SpotlightCardProps extends React.HTMLAttributes<HTMLDivElement> {
   spotlightColor?: string;
@@ -458,42 +452,10 @@ interface SpotlightCardProps extends React.HTMLAttributes<HTMLDivElement> {
 export const SpotlightCard: React.FC<SpotlightCardProps> = ({
   children,
   className,
-  spotlightColor = 'rgba(56, 189, 248, 0.10)',
-  onMouseMove,
+  spotlightColor: _spotlightColor,
   ...rest
-}) => {
-  const ref = useRef<HTMLDivElement>(null);
-  const mouseX = useMotionValue(-999);
-  const mouseY = useMotionValue(-999);
-
-  const background = useMotionTemplate`radial-gradient(360px circle at ${mouseX}px ${mouseY}px, ${spotlightColor}, transparent 70%)`;
-
-  const handleMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = ref.current?.getBoundingClientRect();
-    if (rect) {
-      mouseX.set(e.clientX - rect.left);
-      mouseY.set(e.clientY - rect.top);
-    }
-    onMouseMove?.(e);
-  };
-
-  return (
-    <div
-      ref={ref}
-      onMouseMove={handleMove}
-      onMouseLeave={() => {
-        mouseX.set(-999);
-        mouseY.set(-999);
-      }}
-      className={cn('relative overflow-hidden group/spot', className)}
-      {...rest}
-    >
-      <motion.div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-0 group-hover/spot:opacity-100 transition-opacity duration-300"
-        style={{ background }}
-      />
-      <div className="relative z-10 h-full">{children}</div>
-    </div>
-  );
-};
+}) => (
+  <div className={cn('relative overflow-hidden', className)} {...rest}>
+    <div className="relative z-10 h-full">{children}</div>
+  </div>
+);

@@ -561,26 +561,41 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
                 {AVATAR_OPTIONS.map((opt) => {
                   const isSelected = avatarId === opt.id;
+                  const initials = opt.label
+                    .split(/\s+/)
+                    .map((w) => w[0])
+                    .join('')
+                    .slice(0, 2)
+                    .toUpperCase();
                   return (
                     <button
                       key={opt.id}
                       type="button"
                       onClick={() => handleSelectAvatar(opt.id)}
-                      className={`rounded-xl p-2 text-left transition-all cursor-pointer border ${
+                      className={`rounded-xl p-2 text-left transition-colors cursor-pointer border ${
                         isSelected
-                          ? 'border-purple-400/70 bg-purple-950/35 shadow-[0_0_18px_-6px_rgba(168,85,247,0.5)]'
-                          : 'border-slate-800 bg-slate-950/60 hover:border-sky-400/40'
+                          ? 'border-sky-400/60 bg-slate-800/75'
+                          : 'border-slate-800/80 bg-[#070b14] hover:border-slate-600'
                       }`}
                     >
-                      <div className="aspect-square rounded-lg overflow-hidden bg-slate-900 mb-2">
+                      <div className="relative aspect-square rounded-lg overflow-hidden bg-slate-900 mb-2 flex items-center justify-center">
+                        <span
+                          aria-hidden="true"
+                          className="font-display text-sm font-semibold text-slate-400 select-none"
+                        >
+                          {initials}
+                        </span>
                         <img
                           src={opt.imagePath}
                           alt={opt.label}
                           referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                          }}
+                          className="absolute inset-0 w-full h-full object-cover"
                         />
                       </div>
-                      <p className="text-xs font-semibold text-slate-100 truncate">
+                      <p className="text-xs font-medium text-slate-100 truncate">
                         {opt.label}
                       </p>
                       <p className="text-[11px] text-slate-400 truncate">{opt.subtitle}</p>

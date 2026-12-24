@@ -50,57 +50,128 @@
 
 .system-backdrop {
   background:
-    radial-gradient(60% 38% at 22% 0%, rgba(56, 189, 248, 0.09) 0%, transparent 65%),
-    radial-gradient(50% 36% at 88% 8%, rgba(168, 85, 247, 0.1) 0%, transparent 64%),
-    linear-gradient(180deg, #050811 0%, #070b15 52%, #0a1020 100%);
+    radial-gradient(58% 36% at 18% 0%, rgba(56, 189, 248, 0.045) 0%, transparent 64%),
+    radial-gradient(46% 32% at 88% 4%, rgba(139, 92, 246, 0.04) 0%, transparent 60%),
+    #070b14;
 }
 
 .system-panel {
-  background: rgba(11, 17, 32, 0.86);
-  border: 1px solid rgba(56, 189, 248, 0.14);
-  box-shadow: inset 0 1px 0 rgba(148, 163, 184, 0.05);
+  background: rgba(11, 17, 30, 0.82);
+  border: 1px solid rgba(148, 163, 184, 0.12);
 }
 
 .command-card {
-  background: linear-gradient(180deg, rgba(11, 18, 34, 0.92) 0%, rgba(8, 13, 25, 0.94) 100%);
-  border: 1px solid rgba(56, 189, 248, 0.16);
-  box-shadow:
-    inset 0 1px 0 rgba(186, 230, 253, 0.06),
-    0 18px 40px -28px rgba(2, 6, 23, 0.9);
+  background: rgba(11, 17, 30, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.12);
 }
 
 .command-card:hover {
-  border-color: rgba(56, 189, 248, 0.26);
+  border-color: rgba(148, 163, 184, 0.2);
 }
 
 .system-panel-active {
-  background: linear-gradient(165deg, rgba(13, 20, 38, 0.96) 0%, rgba(8, 13, 26, 0.98) 100%);
-  border: 1px solid rgba(56, 189, 248, 0.38);
-  box-shadow:
-    inset 0 1px 0 rgba(186, 230, 253, 0.08),
-    0 0 28px -12px rgba(56, 189, 248, 0.36),
-    0 0 38px -14px rgba(168, 85, 247, 0.28);
+  background: rgba(13, 20, 35, 0.96);
+  border: 1px solid rgba(56, 189, 248, 0.28);
 }
 
 .status-hero-frame {
-  background: linear-gradient(150deg, rgba(18, 25, 44, 0.95) 0%, rgba(12, 16, 30, 0.96) 100%);
-  border: 1.5px solid transparent;
-  background-image:
-    linear-gradient(150deg, rgba(18, 25, 44, 0.95) 0%, rgba(12, 16, 30, 0.96) 100%),
-    linear-gradient(135deg, rgba(56, 189, 248, 0.72) 0%, rgba(129, 140, 248, 0.48) 50%, rgba(168, 85, 247, 0.78) 100%);
-  background-origin: border-box;
-  background-clip: padding-box, border-box;
-  box-shadow:
-    0 0 28px -12px rgba(56, 189, 248, 0.45),
-    0 0 32px -12px rgba(168, 85, 247, 0.42);
+  background: linear-gradient(155deg, rgba(14, 21, 38, 0.94) 0%, rgba(9, 14, 26, 0.96) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.24);
 }
 
 .status-pill-gradient {
-  background:
-    linear-gradient(135deg, rgba(19, 26, 44, 0.96), rgba(14, 19, 34, 0.96)) padding-box,
-    linear-gradient(135deg, #38bdf8 0%, #818cf8 50%, #a855f7 100%) border-box;
-  border: 1.5px solid transparent;
-  box-shadow: 0 0 18px -6px rgba(168, 85, 247, 0.55);
+  background: rgba(14, 21, 38, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+}
+
+@keyframes sysToastSweep {
+  0% {
+    transform: translateX(-120%) skewX(-20deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.42;
+  }
+  100% {
+    transform: translateX(220%) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+.sys-toast-sweep {
+  animation: sysToastSweep 850ms cubic-bezier(0.22, 1, 0.36, 1) 1 forwards;
+}
+
+@keyframes sysMinorLineFlash {
+  0% {
+    opacity: 0;
+    transform: translateY(-50%) scaleX(0.06);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-50%) scaleX(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-50%) scaleX(1.06);
+  }
+}
+
+@keyframes sysMinorUnfold {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.86) scaleY(0.12);
+  }
+  58% {
+    opacity: 1;
+    transform: scaleX(1) scaleY(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleX(1) scaleY(1);
+  }
+}
+
+@keyframes sysMinorCollapse {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scaleY(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-6px) scaleY(0.18);
+  }
+}
+
+@keyframes sysMinorTimerDrain {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.sys-minor-line-flash {
+  transform-origin: center center;
+  animation: sysMinorLineFlash 280ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.sys-minor-unfold {
+  transform-origin: center center;
+  animation: sysMinorUnfold 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.sys-minor-collapse {
+  transform-origin: top center;
+  animation: sysMinorCollapse 180ms cubic-bezier(0.7, 0, 0.84, 0) forwards;
+}
+
+.sys-minor-timer {
+  transform-origin: left center;
+  animation-name: sysMinorTimerDrain;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
 }
 
 .hex-avatar-clip {
@@ -110,35 +181,37 @@
 
 @keyframes statCardLevelPulse {
   0% {
-    box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.55);
-    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.38);
   }
-  45% {
-    box-shadow: 0 0 26px 4px rgba(168, 85, 247, 0.45);
-    transform: scale(1.018);
+  50% {
+    box-shadow: 0 0 18px 2px rgba(139, 92, 246, 0.28);
   }
   100% {
     box-shadow: 0 0 0 0 rgba(56, 189, 248, 0);
-    transform: scale(1);
   }
 }
 
 .stat-level-pulse {
-  animation: statCardLevelPulse 950ms cubic-bezier(0.16, 1, 0.3, 1) 1;
+  animation: statCardLevelPulse 850ms cubic-bezier(0.22, 1, 0.36, 1) 1;
 }
 
 .system-gradient-bar {
-  background: linear-gradient(90deg, #2563eb 0%, #38bdf8 52%, #a855f7 100%);
+  background: linear-gradient(90deg, #0284c7 0%, #38bdf8 68%, #8b5cf6 100%);
 }
 
 .system-btn-primary {
-  background: linear-gradient(135deg, #38bdf8 0%, #818cf8 55%, #a855f7 100%);
-  color: #040712;
-  box-shadow: 0 0 20px -6px rgba(139, 92, 246, 0.45);
+  background: #e2e8f0;
+  color: #060a14;
+  border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 .system-btn-primary:hover {
-  filter: brightness(1.08);
+  background: #f8fafc;
+}
+
+.system-btn-primary:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
 }
 
 .pt-safe {
@@ -507,6 +580,25 @@
   animation: sysPenaltyVignettePulse 1.8s ease-in-out infinite;
 }
 
+@keyframes penaltyRingPulse {
+  0% {
+    transform: scale(0.96);
+    opacity: 0.72;
+  }
+  70% {
+    transform: scale(1.24);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.24);
+    opacity: 0;
+  }
+}
+
+.penalty-ring-pulse {
+  animation: penaltyRingPulse 1.75s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
 .sys-fade-in-only {
   animation: sysSimpleFadeIn 180ms ease-out forwards;
 }
@@ -527,6 +619,10 @@
     animation: sysSimpleFadeOut 150ms ease-in forwards !important;
   }
   .sys-center-flash,
+  .sys-minor-line-flash,
+  .sys-minor-unfold,
+  .sys-minor-collapse,
+  .sys-minor-timer,
   .sys-scanlines,
   .sys-light-sweep,
   .sys-border-pulse,
@@ -537,7 +633,8 @@
   .sys-radial-burst,
   .sys-sparkle,
   .sys-penalty-vignette,
-  .stat-level-pulse {
+  .stat-level-pulse,
+  .penalty-ring-pulse {
     animation: none !important;
   }
   *, *::before, *::after {
