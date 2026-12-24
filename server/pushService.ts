@@ -40,10 +40,6 @@ export interface StoredPushSubscription {
 }
 
 interface PersistedPushStore {
-  vapidKeys?: {
-    publicKey: string;
-    privateKey: string;
-  };
   subscriptions: Record<string, StoredPushSubscription>;
 }
 
@@ -63,6 +59,7 @@ const MAX_SUBSCRIPTIONS = 2000;
 let storeCache: PersistedPushStore | null = null;
 let vapidConfigured = false;
 let resolvedPublicKey = '';
+let inMemoryVapidKeys: { publicKey: string; privateKey: string } | null = null;
 let schedulerTimer: ReturnType<typeof setInterval> | null = null;
 let dispatchInProgress = false;
 
@@ -86,14 +83,6 @@ function loadStore(): PersistedPushStore {
       const raw = fs.readFileSync(STORE_PATH, 'utf8');
       const parsed = JSON.parse(raw) as Partial<PersistedPushStore>;
       storeCache = {
-        ...(parsed.vapidKeys?.publicKey && parsed.vapidKeys?.privateKey
-          ? {
-              vapidKeys: {
-                publicKey: String(parsed.vapidKeys.publicKey),
-                privateKey: String(parsed.vapidKeys.privateKey),
-              },
-            }
-          : {}),
         subscriptions:
           parsed.subscriptions && typeof parsed.subscriptions === 'object'
             ? parsed.subscriptions
@@ -115,7 +104,7 @@ function saveStore(store: PersistedPushStore): void {
       fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
     }
     const tmpPath = `${STORE_PATH}.${process.pid}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), { mode: 0o600 });
+    fs.writeFileSync(tmpPath, JSON.stringify({ subscriptions: store.subscriptions }, null, 2), { mode: 0o600 });
     fs.renameSync(tmpPath, STORE_PATH);
   } catch (err) {
     console.warn('Unable to persist push store to disk (using memory fallback):', err);
@@ -156,7 +145,6 @@ export function ensureVapidConfigured(): { publicKey: string } {
     return { publicKey: resolvedPublicKey };
   }
 
-  const store = loadStore();
   const envPublic = process.env.VAPID_PUBLIC_KEY?.trim() ?? '';
   const envPrivate = process.env.VAPID_PRIVATE_KEY?.trim() ?? '';
 
@@ -166,15 +154,14 @@ export function ensureVapidConfigured(): { publicKey: string } {
   if (envPublic && envPrivate && envPublic.length >= 32 && envPrivate.length >= 20) {
     publicKey = envPublic;
     privateKey = envPrivate;
-  } else if (store.vapidKeys?.publicKey && store.vapidKeys?.privateKey) {
-    publicKey = store.vapidKeys.publicKey;
-    privateKey = store.vapidKeys.privateKey;
+  } else if (inMemoryVapidKeys) {
+    publicKey = inMemoryVapidKeys.publicKey;
+    privateKey = inMemoryVapidKeys.privateKey;
   } else {
     const generated = webpush.generateVAPIDKeys();
     publicKey = generated.publicKey;
     privateKey = generated.privateKey;
-    store.vapidKeys = { publicKey, privateKey };
-    saveStore(store);
+    inMemoryVapidKeys = { publicKey, privateKey };
   }
 
   webpush.setVapidDetails(resolveVapidSubject(), publicKey, privateKey);
