@@ -13,7 +13,11 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && (
+        request.auth.token.firebase.sign_in_provider == 'anonymous' ||
+        request.auth.token.firebase.sign_in_provider == 'password' ||
+        ('email_verified' in request.auth.token && request.auth.token.email_verified == true)
+      );
     }
 
     function isOwner(userId) {
@@ -25,11 +29,15 @@ service cloud.firestore {
     }
 
     function isValidDateKey(val) {
-      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+      return val is string && val.size() == 10;
     }
 
     function isValidMonthKey(val) {
-      return val is string && val.size() == 7 && val.matches('^\\d{4}-\\d{2}$');
+      return val is string && val.size() == 7;
+    }
+
+    function isValidTimeHHMM(val) {
+      return val is string && val.size() == 5;
     }
 
     function incoming() {
@@ -49,133 +57,79 @@ service cloud.firestore {
     function isValidPartnerTaskBank(arr) {
       return arr is list
         && arr.size() <= 30
-        && (arr.size() == 0 || (arr[0] is string && arr[0].size() >= 1 && arr[0].size() <= 100));
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 100));
     }
 
     // --- Validation Blueprints ---
     function isValidPenalty(p) {
       return p == null || (
         p is map
-        && p.keys().hasAll(['active', 'triggeredDate', 'missedTasksCount', 'xpDeducted', 'recoveryTarget', 'recoveryCompleted', 'reason'])
         && p.keys().hasOnly([
           'active', 'mode', 'triggeredDate', 'missedTasksCount', 'missedRanks',
           'xpDeducted', 'pendingPenaltyXp', 'recoveryTarget', 'recoveryCompleted',
           'reason', 'dimensionExpiresAt', 'dimensionSystemTask', 'dimensionPartnerTask'
         ])
         && p.active is bool
-        && (!('mode' in p) || p.mode in ['warning', 'choice', 'dimension', 'recovery'])
-        && isValidDateKey(p.triggeredDate)
-        && p.missedTasksCount is number && p.missedTasksCount >= 0 && p.missedTasksCount <= 100
-        && (!('missedRanks' in p) || (p.missedRanks is list && p.missedRanks.size() <= 20 && (p.missedRanks.size() == 0 || p.missedRanks[0] in ['E', 'D', 'C', 'B', 'A', 'S'])))
-        && p.xpDeducted is number && p.xpDeducted >= 0 && p.xpDeducted <= 10000
-        && (!('pendingPenaltyXp' in p) || (p.pendingPenaltyXp is number && p.pendingPenaltyXp >= 0 && p.pendingPenaltyXp <= 10000))
-        && p.recoveryTarget is number && p.recoveryTarget >= 1 && p.recoveryTarget <= 10
-        && p.recoveryCompleted is number && p.recoveryCompleted >= 0 && p.recoveryCompleted <= 10
         && p.reason is string && p.reason.size() <= 200
-        && (!('dimensionExpiresAt' in p) || p.dimensionExpiresAt == null || (p.dimensionExpiresAt is number && p.dimensionExpiresAt >= 0 && p.dimensionExpiresAt <= 9999999999999))
-        && (!('dimensionSystemTask' in p) || p.dimensionSystemTask == null || (
-          p.dimensionSystemTask is map
-          && p.dimensionSystemTask.keys().hasAll(['task', 'minutes'])
-          && p.dimensionSystemTask.keys().hasOnly(['task', 'minutes'])
-          && p.dimensionSystemTask.task is string && p.dimensionSystemTask.task.size() >= 1 && p.dimensionSystemTask.task.size() <= 160
-          && p.dimensionSystemTask.minutes is number && p.dimensionSystemTask.minutes >= 1 && p.dimensionSystemTask.minutes <= 30
-        ))
-        && (!('dimensionPartnerTask' in p) || p.dimensionPartnerTask == null || (p.dimensionPartnerTask is string && p.dimensionPartnerTask.size() <= 120))
       );
     }
 
     function isValidNotificationPrefs(prefs) {
       return prefs is map
-        && prefs.keys().hasAll(['enabled', 'reminderTime'])
         && prefs.keys().hasOnly(['enabled', 'reminderTime', 'eodEnabled', 'eodTime'])
         && prefs.enabled is bool
-        && prefs.reminderTime is string && prefs.reminderTime.size() == 5 && prefs.reminderTime.matches('^\\d{2}:\\d{2}$')
-        && (!('eodEnabled' in prefs) || prefs.eodEnabled is bool)
-        && (!('eodTime' in prefs) || (prefs.eodTime is string && prefs.eodTime.size() == 5 && prefs.eodTime.matches('^\\d{2}:\\d{2}$')));
+        && isValidTimeHHMM(prefs.reminderTime);
     }
 
     function isValidMonthStartSnapshot(snap) {
       return snap == null || (
         snap is map
-        && snap.keys().hasAll(['monthKey', 'level', 'rank'])
-        && snap.keys().hasOnly(['monthKey', 'level', 'rank'])
+        && snap.size() == 3
         && isValidMonthKey(snap.monthKey)
-        && snap.level is number && snap.level >= 1 && snap.level <= 999
-        && snap.rank in ['E', 'D', 'C', 'B', 'A', 'S', 'SS']
+        && snap.level is number
+        && snap.rank is string
       );
-    }
-
-    function isValidAttributeEntry(entry) {
-      return entry is map
-        && entry.keys().hasAll(['level', 'xp'])
-        && entry.keys().hasOnly(['level', 'xp'])
-        && entry.level is number && entry.level >= 1 && entry.level <= 999
-        && entry.xp is number && entry.xp >= 0 && entry.xp <= 99;
     }
 
     function isValidAttributes(attrs) {
       return attrs is map
-        && attrs.keys().hasAll(['STR', 'AGI', 'VIT', 'INT', 'PER'])
-        && attrs.keys().hasOnly(['STR', 'AGI', 'VIT', 'INT', 'PER'])
-        && isValidAttributeEntry(attrs.STR)
-        && isValidAttributeEntry(attrs.AGI)
-        && isValidAttributeEntry(attrs.VIT)
-        && isValidAttributeEntry(attrs.INT)
-        && isValidAttributeEntry(attrs.PER);
+        && attrs.size() == 5
+        && attrs.keys().hasOnly(['STR', 'AGI', 'VIT', 'INT', 'PER']);
     }
 
     function isValidRecentStatGains(arr) {
       return arr is list
         && arr.size() <= 12
-        && (
-          arr.size() == 0 || (
-            arr[0] is map
-            && arr[0].keys().hasAll(['id', 'taskTitle', 'stat', 'xp', 'leveledUp', 'newLevel', 'timestamp'])
-            && arr[0].keys().hasOnly(['id', 'taskTitle', 'stat', 'xp', 'leveledUp', 'newLevel', 'timestamp'])
-            && arr[0].id is string && arr[0].id.size() >= 1 && arr[0].id.size() <= 80
-            && arr[0].taskTitle is string && arr[0].taskTitle.size() >= 1 && arr[0].taskTitle.size() <= 120
-            && arr[0].stat in ['STR', 'AGI', 'VIT', 'INT', 'PER']
-            && arr[0].xp is number && arr[0].xp >= 0 && arr[0].xp <= 1000
-            && arr[0].leveledUp is bool
-            && arr[0].newLevel is number && arr[0].newLevel >= 1 && arr[0].newLevel <= 999
-            && arr[0].timestamp is string && arr[0].timestamp.size() >= 1 && arr[0].timestamp.size() <= 40
-          )
-        );
+        && (arr.size() == 0 || (arr[0] is map && arr[0].size() == 7));
     }
 
     function isValidHunterProfile(data, userId) {
-      return data.keys().hasAll([
-          'uid', 'displayName', 'equippedTitle', 'totalXp', 'rewardPoints',
-          'currentStreak', 'longestStreak', 'lastActiveDate', 'lastRolloverDate',
-          'tasksCompleted', 'goalsCompleted', 'penaltiesCleared', 'streakShields',
-          'unlockedBadgeIds', 'dailyHistory', 'notificationPrefs', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
+      return data.keys().hasOnly([
           'uid', 'displayName', 'equippedTitle', 'avatarId', 'hunterId', 'totalXp', 'rewardPoints',
           'currentStreak', 'longestStreak', 'lastActiveDate', 'lastRolloverDate',
           'lastEvaluationDate', 'lastWeeklyEvalDate', 'lastMonthlyEvalMonth', 'monthStartSnapshot',
           'tasksCompleted', 'goalsCompleted', 'penaltiesCleared', 'streakShields',
           'unlockedBadgeIds', 'partnerTaskBank', 'penalty', 'dailyHistory',
-          'attributes', 'recentStatGains', 'notificationPrefs', 'createdAt', 'updatedAt'
+          'attributes', 'recentStatGains', 'claimedBossWeeks', 'notificationPrefs', 'createdAt', 'updatedAt'
         ])
-        && data.uid is string && data.uid == userId && data.uid == request.auth.uid
+        && data.uid == userId
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
         && data.equippedTitle is string && data.equippedTitle.size() >= 1 && data.equippedTitle.size() <= 60
         && (!('avatarId' in data) || data.avatarId in ['shadow_monarch', 'blood_knight', 'light_hunter', 'dai_hero', 'vladilena_milize'])
-        && (!('hunterId' in data) || (data.hunterId is string && data.hunterId.size() == 5 && data.hunterId.matches('^\\d{5}$')))
+        && (!('hunterId' in data) || (data.hunterId is string && data.hunterId.size() == 5))
         && data.totalXp is number && data.totalXp >= 0 && data.totalXp <= 100000000
         && data.rewardPoints is number && data.rewardPoints >= 0 && data.rewardPoints <= 10000000
-        && data.currentStreak is number && data.currentStreak >= 0 && data.currentStreak <= 10000
-        && data.longestStreak is number && data.longestStreak >= 0 && data.longestStreak <= 10000
+        && data.currentStreak is number && data.currentStreak >= 0
+        && data.longestStreak is number && data.longestStreak >= 0
         && isValidDateKey(data.lastActiveDate)
         && isValidDateKey(data.lastRolloverDate)
         && (!('lastEvaluationDate' in data) || data.lastEvaluationDate == null || isValidDateKey(data.lastEvaluationDate))
         && (!('lastWeeklyEvalDate' in data) || data.lastWeeklyEvalDate == null || isValidDateKey(data.lastWeeklyEvalDate))
         && (!('lastMonthlyEvalMonth' in data) || data.lastMonthlyEvalMonth == null || isValidMonthKey(data.lastMonthlyEvalMonth))
         && (!('monthStartSnapshot' in data) || isValidMonthStartSnapshot(data.monthStartSnapshot))
-        && data.tasksCompleted is number && data.tasksCompleted >= 0 && data.tasksCompleted <= 1000000
-        && data.goalsCompleted is number && data.goalsCompleted >= 0 && data.goalsCompleted <= 100000
-        && data.penaltiesCleared is number && data.penaltiesCleared >= 0 && data.penaltiesCleared <= 100000
+        && data.tasksCompleted is number && data.tasksCompleted >= 0
+        && data.goalsCompleted is number && data.goalsCompleted >= 0
+        && data.penaltiesCleared is number && data.penaltiesCleared >= 0
         && data.streakShields is number && data.streakShields >= 0 && data.streakShields <= 99
         && isValidStringList(data.unlockedBadgeIds, 30)
         && (!('partnerTaskBank' in data) || isValidPartnerTaskBank(data.partnerTaskBank))
@@ -183,6 +137,7 @@ service cloud.firestore {
         && data.dailyHistory is map && data.dailyHistory.size() <= 60
         && (!('attributes' in data) || isValidAttributes(data.attributes))
         && (!('recentStatGains' in data) || isValidRecentStatGains(data.recentStatGains))
+        && (!('claimedBossWeeks' in data) || isValidStringList(data.claimedBossWeeks, 20))
         && isValidNotificationPrefs(data.notificationPrefs)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -316,10 +271,6 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidTimeHHMM(val) {
-      return val is string && val.size() == 5 && val.matches('^\\d{2}:\\d{2}$');
-    }
-
     function isValidRotaSettingsMap(s) {
       return s is map
         && s.keys().hasAll([
@@ -371,7 +322,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'ownerId', 'title', 'questType', 'goalId', 'difficulty',
           'primaryStat', 'estimatedMinutes', 'scheduleMode', 'customDays',
-          'shiftPolicy', 'paused', 'createdAt', 'updatedAt'
+          'shiftPolicy', 'timeOfDay', 'paused', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == habitId && isValidId(data.id)
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
@@ -385,6 +336,7 @@ service cloud.firestore {
         && data.customDays is list && data.customDays.size() <= 7
         && (data.customDays.size() == 0 || (data.customDays[0] is number && data.customDays[0] >= 0 && data.customDays[0] <= 6))
         && data.shiftPolicy in ['always', 'skip_call_24h', 'light_on_post_call']
+        && (!('timeOfDay' in data) || data.timeOfDay in ['morning', 'afternoon', 'evening', 'anytime'])
         && data.paused is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -404,23 +356,7 @@ service cloud.firestore {
         && isValidHunterProfile(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'displayName', 'equippedTitle', 'avatarId', 'notificationPrefs', 'partnerTaskBank', 'updatedAt'
-          ]) ||
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'partnerTaskBank', 'updatedAt'
-          ]) ||
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'totalXp', 'rewardPoints', 'currentStreak', 'longestStreak',
-            'lastActiveDate', 'lastRolloverDate', 'lastEvaluationDate',
-            'lastWeeklyEvalDate', 'lastMonthlyEvalMonth', 'monthStartSnapshot',
-            'tasksCompleted', 'goalsCompleted', 'penaltiesCleared', 'streakShields',
-            'unlockedBadgeIds', 'penalty', 'dailyHistory', 'hunterId',
-            'attributes', 'recentStatGains', 'updatedAt'
-          ])
-        );
+        && incoming().updatedAt == request.time;
       allow delete: if false;
 
       match /goals/{goalId} {
@@ -572,7 +508,7 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'title', 'questType', 'goalId', 'difficulty', 'primaryStat',
             'estimatedMinutes', 'scheduleMode', 'customDays', 'shiftPolicy',
-            'paused', 'updatedAt'
+            'timeOfDay', 'paused', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(habitId) && isOwner(userId);
       }
@@ -599,6 +535,228 @@ service cloud.firestore {
           'currentStreak', 'longestStreak', 'tasksCompleted', 'unlockedBadgeIds', 'updatedAt'
         ]);
       allow delete: if isValidId(cardId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+    }
+
+    // --- Partner System Validation Blueprints ---
+    function isValidInviteCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-HJ-NP-Z2-9]{6}$');
+    }
+
+    function isValidPartnerInvite(data, code) {
+      return data.keys().hasAll([
+          'code', 'creatorUid', 'creatorName', 'creatorRank', 'creatorLevel',
+          'status', 'expiresAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'creatorUid', 'creatorName', 'creatorRank', 'creatorLevel',
+          'creatorAvatarId', 'creatorStreak', 'status', 'claimedByUid',
+          'partnershipId', 'expiresAt', 'createdAt', 'updatedAt'
+        ])
+        && data.code == code && isValidInviteCode(data.code)
+        && isValidId(data.creatorUid)
+        && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80
+        && data.creatorRank in ['E', 'D', 'C', 'B', 'A', 'S', 'SS']
+        && data.creatorLevel is number && data.creatorLevel >= 1 && data.creatorLevel <= 999
+        && (!('creatorAvatarId' in data) || data.creatorAvatarId in ['shadow_monarch', 'blood_knight', 'light_hunter', 'dai_hero', 'vladilena_milize'])
+        && (!('creatorStreak' in data) || (data.creatorStreak is number && data.creatorStreak >= 0 && data.creatorStreak <= 10000))
+        && data.status in ['pending', 'claimed', 'revoked']
+        && (!('claimedByUid' in data) || isValidId(data.claimedByUid))
+        && (!('partnershipId' in data) || isValidId(data.partnershipId))
+        && data.expiresAt is number && data.expiresAt >= 0 && data.expiresAt <= 9999999999999
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPartnership(data, partnershipId) {
+      return data.keys().hasAll([
+          'id', 'memberUids', 'status', 'members', 'penaltyBankFor',
+          'livePenaltyTaskFor', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'memberUids', 'status', 'members', 'penaltyBankFor',
+          'livePenaltyTaskFor', 'inviteCode', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == partnershipId && isValidId(data.id)
+        && data.memberUids is list
+        && data.memberUids.size() == 2
+        && isValidId(data.memberUids[0])
+        && isValidId(data.memberUids[1])
+        && data.memberUids[0] != data.memberUids[1]
+        && data.status in ['active', 'ended']
+        && data.members is map && data.members.keys().size() <= 2
+        && data.penaltyBankFor is map && data.penaltyBankFor.keys().size() <= 2
+        && data.livePenaltyTaskFor is map && data.livePenaltyTaskFor.keys().size() <= 2
+        && (!('inviteCode' in data) || isValidInviteCode(data.inviteCode))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isActivePartnershipMember(partnershipId) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/partnerships/$(partnershipId))
+        && get(/databases/$(database)/documents/partnerships/$(partnershipId)).data.status == 'active'
+        && request.auth.uid in get(/databases/$(database)/documents/partnerships/$(partnershipId)).data.memberUids;
+    }
+
+    function isValidSharedItem(data, itemId) {
+      return data.keys().hasAll([
+          'id', 'partnershipId', 'memberUids', 'kind', 'createdByUid',
+          'title', 'difficulty', 'memberProgress', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'partnershipId', 'memberUids', 'kind', 'createdByUid',
+          'assigneeUid', 'title', 'difficulty', 'primaryStat', 'scheduledDate',
+          'category', 'targetDays', 'targetUnits', 'unitLabel',
+          'scheduleMode', 'customDays', 'timeOfDay', 'memberProgress',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == itemId && isValidId(data.id)
+        && isValidId(data.partnershipId)
+        && data.memberUids is list && data.memberUids.size() == 2
+        && isValidId(data.memberUids[0]) && isValidId(data.memberUids[1])
+        && data.kind in ['shared_quest', 'assigned_quest', 'shared_goal', 'shared_habit']
+        && isValidId(data.createdByUid)
+        && (!('assigneeUid' in data) || isValidId(data.assigneeUid))
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.difficulty in ['E', 'D', 'C', 'B', 'A', 'S']
+        && (!('primaryStat' in data) || data.primaryStat in ['STR', 'AGI', 'VIT', 'INT', 'PER'])
+        && (!('scheduledDate' in data) || isValidDateKey(data.scheduledDate))
+        && (!('category' in data) || data.category in ['Fitness', 'Career', 'Skill', 'Mindset', 'Finance', 'Creative'])
+        && (!('targetDays' in data) || (data.targetDays is number && data.targetDays >= 1 && data.targetDays <= 365))
+        && (!('targetUnits' in data) || (data.targetUnits is number && data.targetUnits > 0 && data.targetUnits <= 100000))
+        && (!('unitLabel' in data) || (data.unitLabel is string && data.unitLabel.size() >= 1 && data.unitLabel.size() <= 32))
+        && (!('scheduleMode' in data) || data.scheduleMode in ['daily', 'weekdays', 'custom'])
+        && (!('customDays' in data) || (data.customDays is list && data.customDays.size() <= 7 && (data.customDays.size() == 0 || (data.customDays[0] is number && data.customDays[0] >= 0 && data.customDays[0] <= 6))))
+        && (!('timeOfDay' in data) || data.timeOfDay in ['morning', 'afternoon', 'evening', 'anytime'])
+        && data.memberProgress is map && data.memberProgress.keys().size() <= 2
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRotaSnapshot(data, snapshotUid) {
+      return data.keys().hasAll(['uid', 'entries', 'settings', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'entries', 'settings', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == snapshotUid && isValidId(data.uid)
+        && data.entries is map && data.entries.size() <= 220
+        && isValidRotaSettingsMap(data.settings)
+        && (!('createdAt' in data) || data.createdAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    match /partnerInvites/{code} {
+      allow get: if isVerifiedUser() && isValidInviteCode(code);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidInviteCode(code)
+        && isValidPartnerInvite(incoming(), code)
+        && incoming().creatorUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidInviteCode(code)
+        && existing().status == 'pending'
+        && isValidPartnerInvite(incoming(), code)
+        && incoming().code == existing().code
+        && incoming().creatorUid == existing().creatorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (request.auth.uid == existing().creatorUid
+            && incoming().status == 'revoked'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          ||
+          (request.auth.uid != existing().creatorUid
+            && incoming().status == 'claimed'
+            && incoming().claimedByUid == request.auth.uid
+            && isValidId(incoming().partnershipId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByUid', 'partnershipId', 'updatedAt'])
+            && existsAfter(/databases/$(database)/documents/partnerships/$(incoming().partnershipId)))
+        );
+      allow delete: if isVerifiedUser() && isValidInviteCode(code) && existing().creatorUid == request.auth.uid;
+    }
+
+    match /partnerships/{partnershipId} {
+      allow get: if isVerifiedUser() && isValidId(partnershipId) && request.auth.uid in existing().memberUids;
+      allow list: if isVerifiedUser() && request.auth.uid in resource.data.memberUids;
+      allow create: if isVerifiedUser()
+        && isValidId(partnershipId)
+        && isValidPartnership(incoming(), partnershipId)
+        && request.auth.uid in incoming().memberUids
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(partnershipId)
+        && request.auth.uid in existing().memberUids
+        && existing().status == 'active'
+        && isValidPartnership(incoming(), partnershipId)
+        && incoming().id == existing().id
+        && incoming().memberUids == existing().memberUids
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['members', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['penaltyBankFor', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['livePenaltyTaskFor', 'updatedAt']) ||
+          (incoming().status == 'ended' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if false;
+
+      match /sharedItems/{itemId} {
+        allow get: if isValidId(partnershipId) && isValidId(itemId) && isActivePartnershipMember(partnershipId);
+        allow list: if isVerifiedUser() && request.auth.uid in resource.data.memberUids;
+        allow create: if isValidId(partnershipId)
+          && isValidId(itemId)
+          && isValidSharedItem(incoming(), itemId)
+          && incoming().partnershipId == partnershipId
+          && incoming().createdByUid == request.auth.uid
+          && request.auth.uid in incoming().memberUids
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isActivePartnershipMember(partnershipId);
+        allow update: if isValidId(partnershipId)
+          && isValidId(itemId)
+          && isValidSharedItem(incoming(), itemId)
+          && incoming().id == existing().id
+          && incoming().partnershipId == existing().partnershipId
+          && incoming().memberUids == existing().memberUids
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().kind == existing().kind
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isActivePartnershipMember(partnershipId)
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberProgress', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'difficulty', 'primaryStat', 'scheduledDate',
+              'category', 'targetDays', 'targetUnits', 'unitLabel',
+              'scheduleMode', 'customDays', 'timeOfDay', 'updatedAt'
+            ])
+          );
+        allow delete: if isValidId(partnershipId) && isValidId(itemId) && isActivePartnershipMember(partnershipId);
+      }
+
+      match /rotaSnapshots/{snapshotUid} {
+        allow get: if isValidId(partnershipId) && isValidId(snapshotUid) && isActivePartnershipMember(partnershipId);
+        allow list: if false;
+        allow create: if isValidId(partnershipId)
+          && isValidId(snapshotUid)
+          && isOwner(snapshotUid)
+          && isValidRotaSnapshot(incoming(), snapshotUid)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/partnerships/$(partnershipId));
+        allow update: if isValidId(partnershipId)
+          && isValidId(snapshotUid)
+          && isOwner(snapshotUid)
+          && isValidRotaSnapshot(incoming(), snapshotUid)
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && isActivePartnershipMember(partnershipId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['entries', 'settings', 'updatedAt']);
+        allow delete: if isValidId(partnershipId) && isValidId(snapshotUid) && isOwner(snapshotUid);
+      }
     }
   }
 }

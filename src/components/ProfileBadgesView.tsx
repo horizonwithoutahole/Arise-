@@ -14,6 +14,7 @@ import {
   Lock,
   LogIn,
   LogOut,
+  Mail,
   MoonStar,
   Plus,
   RotateCcw,
@@ -24,6 +25,7 @@ import {
   Trash2,
   Trophy,
   User,
+  UserCheck,
   Users,
   Volume2,
   VolumeX,
@@ -72,14 +74,21 @@ import {
 import { notify } from '../lib/systemNotify';
 import { NotificationPrefs } from '../lib/cloudStore';
 import { PWAInstallButton } from './PWAInstallButton';
+import { EmailAuthInlineForm } from './EmailAuthInlineForm';
 
 interface ProfileBadgesViewProps {
   profile: HunterProfile;
   notificationPrefs: NotificationPrefs;
   pushSchedule: WebPushSchedulePayload;
   isCloudSignedIn: boolean;
+  isAnonymousSession?: boolean;
   userEmail?: string | null;
   onSignIn: () => Promise<void>;
+  onStartLocally?: () => Promise<void>;
+  onSignInWithEmail?: (email: string, password: string) => Promise<void>;
+  onSignUpWithEmail?: (email: string, password: string) => Promise<void>;
+  onLinkWithEmail?: (email: string, password: string) => Promise<void>;
+  onLinkWithGoogle?: () => Promise<void>;
   onSignOut: () => Promise<void>;
   onUpdateSettings: (settings: {
     displayName: string;
@@ -107,8 +116,14 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
   notificationPrefs,
   pushSchedule,
   isCloudSignedIn,
+  isAnonymousSession = false,
   userEmail,
   onSignIn,
+  onStartLocally,
+  onSignInWithEmail,
+  onSignUpWithEmail,
+  onLinkWithEmail,
+  onLinkWithGoogle,
   onSignOut,
   onUpdateSettings,
   onTriggerTestAlert,
@@ -125,6 +140,10 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
   const [activeCategory, setActiveCategory] = useState<ProfileCategory>('profile');
   const [progressionSection, setProgressionSection] =
     useState<ProgressionSection>('evaluations');
+  const [showEmailPanel, setShowEmailPanel] = useState(false);
+  const [syncActionBusy, setSyncActionBusy] = useState<'local' | 'google' | null>(null);
+  const [syncActionError, setSyncActionError] = useState<string | null>(null);
+  const [confirmLeaveLocal, setConfirmLeaveLocal] = useState(false);
 
   const [displayName, setDisplayName] = useState(profile.displayName);
   const [equippedTitle, setEquippedTitle] = useState(profile.equippedTitle);
@@ -1466,18 +1485,122 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
           {/* Right Column: Cloud Sync, AI Provider Status & Account Reset */}
           <div className="lg:col-span-5 space-y-6">
             <div className="system-panel rounded-2xl p-5 sm:p-6 space-y-6">
-              {/* Cloud Sync */}
+              {/* Cloud Sync & Local Session */}
               <div className="space-y-3">
                 <div className="flex items-center gap-2 text-slate-100 font-semibold text-base">
                   <Cloud className="w-4 h-4 text-sky-400 shrink-0" />
-                  <h3>Cross-Device Cloud Sync</h3>
+                  <h3>
+                    {isCloudSignedIn && isAnonymousSession
+                      ? 'Local Session & Backup'
+                      : 'Cross-Device Cloud Sync'}
+                  </h3>
                 </div>
                 <p className="text-sm text-slate-400 leading-relaxed">
-                  {isCloudSignedIn
-                    ? `Synced to cloud account (${userEmail || 'Google Account'}) across iOS, Android, and desktop.`
-                    : 'Sign in with Google to synchronize XP, goals, streaks, and rewards across every device.'}
+                  {isCloudSignedIn && isAnonymousSession
+                    ? 'Started locally on this device — Partner Link is active. Back up with Email or Google anytime to keep your progress and Partner Link across devices.'
+                    : isCloudSignedIn
+                      ? `Synced to ${userEmail || 'your account'} across iOS, Android, and desktop.`
+                      : 'Start locally on this device for Partner Link, or sign in with Email or Google to sync XP, goals, streaks, and rewards across devices.'}
                 </p>
-                {isCloudSignedIn ? (
+
+                {isCloudSignedIn && isAnonymousSession ? (
+                  <div className="space-y-2.5">
+                    {!showEmailPanel ? (
+                      <>
+                        {onLinkWithEmail && (
+                          <button
+                            type="button"
+                            disabled={syncActionBusy !== null}
+                            onClick={() => {
+                              setSyncActionError(null);
+                              setShowEmailPanel(true);
+                            }}
+                            className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-xl border border-sky-400/45 bg-sky-500/15 hover:bg-sky-500/25 text-sky-100 font-semibold text-sm transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            <Mail className="w-4 h-4 shrink-0" />
+                            <span>Back Up with Email &amp; Password</span>
+                          </button>
+                        )}
+                        {onLinkWithGoogle && (
+                          <button
+                            type="button"
+                            disabled={syncActionBusy !== null}
+                            onClick={async () => {
+                              setSyncActionError(null);
+                              setSyncActionBusy('google');
+                              try {
+                                await onLinkWithGoogle();
+                              } catch (err) {
+                                setSyncActionError(
+                                  err instanceof Error ? err.message : 'Unable to back up with Google.'
+                                );
+                              } finally {
+                                setSyncActionBusy(null);
+                              }
+                            }}
+                            className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-xl system-btn-primary font-semibold text-sm transition-all cursor-pointer disabled:opacity-50"
+                          >
+                            {syncActionBusy === 'google' ? (
+                              <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                            ) : (
+                              <LogIn className="w-4 h-4 shrink-0" />
+                            )}
+                            <span>Back Up with Google</span>
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      onLinkWithEmail && (
+                        <EmailAuthInlineForm
+                          variant="link"
+                          compact
+                          disabled={syncActionBusy !== null}
+                          onSubmitLink={async (email, password) => {
+                            await onLinkWithEmail(email, password);
+                            setShowEmailPanel(false);
+                          }}
+                          onCancel={() => setShowEmailPanel(false)}
+                        />
+                      )
+                    )}
+
+                    {!confirmLeaveLocal ? (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmLeaveLocal(true)}
+                        className="w-full inline-flex items-center justify-center gap-2 min-h-[40px] px-4 py-2 rounded-xl border border-slate-800 bg-slate-950/60 text-slate-400 text-xs font-medium hover:border-rose-400/40 hover:text-rose-200 transition-colors cursor-pointer"
+                      >
+                        <LogOut className="w-3.5 h-3.5 shrink-0" />
+                        <span>Leave Local Session</span>
+                      </button>
+                    ) : (
+                      <div className="rounded-xl border border-rose-500/40 bg-rose-950/35 p-3 space-y-2">
+                        <p className="text-xs text-rose-200 leading-relaxed">
+                          Leave without backing up? You won&apos;t be able to sign back into this unlinked local session later.
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setConfirmLeaveLocal(false);
+                              await onSignOut();
+                            }}
+                            className="flex-1 min-h-[36px] px-3 rounded-lg bg-rose-500/30 hover:bg-rose-500/45 text-rose-100 text-xs font-semibold cursor-pointer"
+                          >
+                            Confirm Leave
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmLeaveLocal(false)}
+                            className="min-h-[36px] px-3 rounded-lg border border-slate-700 text-slate-300 text-xs cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : isCloudSignedIn ? (
                   <button
                     type="button"
                     onClick={onSignOut}
@@ -1487,14 +1610,103 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
                     <span>Sign Out</span>
                   </button>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={onSignIn}
-                    className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-xl system-btn-primary font-semibold text-sm transition-all cursor-pointer"
-                  >
-                    <LogIn className="w-4 h-4 shrink-0" />
-                    <span>Sign In with Google</span>
-                  </button>
+                  <div className="space-y-2.5">
+                    {onStartLocally && (
+                      <button
+                        type="button"
+                        disabled={syncActionBusy !== null}
+                        onClick={async () => {
+                          setSyncActionError(null);
+                          setSyncActionBusy('local');
+                          try {
+                            await onStartLocally();
+                          } catch (err) {
+                            setSyncActionError(
+                              err instanceof Error ? err.message : 'Unable to start local session.'
+                            );
+                          } finally {
+                            setSyncActionBusy(null);
+                          }
+                        }}
+                        className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-xl system-btn-primary font-semibold text-sm transition-all cursor-pointer disabled:opacity-50"
+                      >
+                        {syncActionBusy === 'local' ? (
+                          <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                        ) : (
+                          <UserCheck className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>Start Locally (Enable Partner Link)</span>
+                      </button>
+                    )}
+
+                    {!showEmailPanel ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {onSignInWithEmail && onSignUpWithEmail && (
+                          <button
+                            type="button"
+                            disabled={syncActionBusy !== null}
+                            onClick={() => {
+                              setSyncActionError(null);
+                              setShowEmailPanel(true);
+                            }}
+                            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-700 bg-slate-900/80 hover:border-sky-400/50 text-slate-100 font-semibold text-xs transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            <Mail className="w-4 h-4 text-sky-400 shrink-0" />
+                            <span>Sign In with Email</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={syncActionBusy !== null}
+                          onClick={async () => {
+                            setSyncActionError(null);
+                            setSyncActionBusy('google');
+                            try {
+                              await onSignIn();
+                            } catch (err) {
+                              setSyncActionError(
+                                err instanceof Error ? err.message : 'Unable to complete Google sign-in.'
+                              );
+                            } finally {
+                              setSyncActionBusy(null);
+                            }
+                          }}
+                          className="inline-flex items-center justify-center gap-2 min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-700 bg-slate-900/80 hover:border-violet-400/50 text-slate-100 font-semibold text-xs transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          {syncActionBusy === 'google' ? (
+                            <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                          ) : (
+                            <LogIn className="w-4 h-4 text-violet-300 shrink-0" />
+                          )}
+                          <span>Sign In with Google</span>
+                        </button>
+                      </div>
+                    ) : (
+                      onSignInWithEmail &&
+                      onSignUpWithEmail && (
+                        <EmailAuthInlineForm
+                          variant="auth"
+                          compact
+                          disabled={syncActionBusy !== null}
+                          onSubmitSignIn={async (email, password) => {
+                            await onSignInWithEmail(email, password);
+                            setShowEmailPanel(false);
+                          }}
+                          onSubmitSignUp={async (email, password) => {
+                            await onSignUpWithEmail(email, password);
+                            setShowEmailPanel(false);
+                          }}
+                          onCancel={() => setShowEmailPanel(false)}
+                        />
+                      )
+                    )}
+                  </div>
+                )}
+
+                {syncActionError && (
+                  <p role="alert" className="text-xs text-rose-300 leading-relaxed">
+                    {syncActionError}
+                  </p>
                 )}
               </div>
 

@@ -12,6 +12,7 @@ import {
   Scissors,
   Target,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -29,6 +30,7 @@ import {
 } from '../lib/systemEngine';
 import { useAutoAnimate } from '@formkit/auto-animate/react';
 import { CloudHunterProfile } from '../lib/cloudStore';
+import { SharedPartnerItem } from '../lib/partnerStore';
 import { IconActionButton, TactileButton } from './MotionPrimitives';
 import { snappySpring } from '../lib/motionPresets';
 
@@ -64,6 +66,15 @@ interface QuestBoardSectionProps {
   onOpenPlanner: () => void;
   getTaskQuestType: (task: DailyTask) => QuestType;
   compactHeader?: boolean;
+  isPaired?: boolean;
+  partnerName?: string | null;
+  currentUid?: string | null;
+  partnerUid?: string | null;
+  quickQuestScope?: 'personal' | 'shared';
+  onChangeQuickQuestScope?: (scope: 'personal' | 'shared') => void;
+  sharedQuestsForDate?: SharedPartnerItem[];
+  onCompleteSharedQuest?: (item: SharedPartnerItem) => void;
+  onDeleteSharedQuest?: (itemId: string) => void;
 }
 
 const RANK_TEXT_COLOR: Record<TaskDifficulty, string> = {
@@ -332,6 +343,15 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
   onOpenPlanner,
   getTaskQuestType,
   compactHeader = false,
+  isPaired = false,
+  partnerName = null,
+  currentUid = null,
+  partnerUid = null,
+  quickQuestScope = 'personal',
+  onChangeQuickQuestScope,
+  sharedQuestsForDate = [],
+  onCompleteSharedQuest,
+  onDeleteSharedQuest,
 }) => {
   const [filterMode, setFilterMode] = useState<QuestFilterMode>('all');
   const [completedListRef] = useAutoAnimate<HTMLDivElement>({ duration: 180 });
@@ -343,8 +363,18 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
     ...pendingSideQuests.filter((t) => Boolean(t.habitId)),
   ];
 
+  const pendingSharedQuests = sharedQuestsForDate.filter(
+    (item) => !(currentUid && item.memberProgress?.[currentUid]?.completed)
+  );
+  const completedSharedQuests = sharedQuestsForDate.filter((item) =>
+    Boolean(currentUid && item.memberProgress?.[currentUid]?.completed)
+  );
+
   const totalPending =
-    regularMainQuests.length + regularSideQuests.length + pendingHabitQuests.length;
+    regularMainQuests.length +
+    regularSideQuests.length +
+    pendingHabitQuests.length +
+    pendingSharedQuests.length;
   const showMain = filterMode === 'all' || filterMode === 'main';
   const showSide = filterMode === 'all' || filterMode === 'side';
   const showHabit = filterMode === 'all' || filterMode === 'habit';
@@ -601,32 +631,67 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
           >
             <div className="command-card rounded-2xl p-4 space-y-3 border-sky-400/30">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex rounded-xl border border-slate-800 bg-[#060a14] p-1 gap-1">
-                  <TactileButton
-                    onClick={() => onChangeQuickQuestType('main')}
-                    className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                      quickQuestType === 'main'
-                        ? 'system-btn-primary'
-                        : 'text-slate-400 hover:text-slate-100'
-                    }`}
-                  >
-                    Main Quest
-                  </TactileButton>
-                  <TactileButton
-                    onClick={() => onChangeQuickQuestType('side')}
-                    className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                      quickQuestType === 'side'
-                        ? 'bg-violet-500/90 text-slate-950'
-                        : 'text-slate-400 hover:text-slate-100'
-                    }`}
-                  >
-                    Side Quest
-                  </TactileButton>
+                <div className="flex flex-wrap items-center gap-2">
+                  {isPaired && onChangeQuickQuestScope && (
+                    <div className="inline-flex rounded-xl border border-slate-800 bg-[#060a14] p-1 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onChangeQuickQuestScope('personal')}
+                        className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          quickQuestScope === 'personal'
+                            ? 'bg-slate-800 text-slate-100'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        Personal
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onChangeQuickQuestScope('shared')}
+                        className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                          quickQuestScope === 'shared'
+                            ? 'bg-violet-500/25 border border-violet-400/45 text-violet-100'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        <Users className="w-3.5 h-3.5" />
+                        <span>Shared</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {quickQuestScope === 'personal' && (
+                    <div className="inline-flex rounded-xl border border-slate-800 bg-[#060a14] p-1 gap-1">
+                      <TactileButton
+                        onClick={() => onChangeQuickQuestType('main')}
+                        className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                          quickQuestType === 'main'
+                            ? 'system-btn-primary'
+                            : 'text-slate-400 hover:text-slate-100'
+                        }`}
+                      >
+                        Main Quest
+                      </TactileButton>
+                      <TactileButton
+                        onClick={() => onChangeQuickQuestType('side')}
+                        className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          quickQuestType === 'side'
+                            ? 'bg-violet-500/90 text-slate-950'
+                            : 'text-slate-400 hover:text-slate-100'
+                        }`}
+                      >
+                        Side Quest
+                      </TactileButton>
+                    </div>
+                  )}
                 </div>
+
                 <span className="text-[11px] text-slate-400">
-                  {quickQuestType === 'main'
-                    ? 'Advances a linked Goal'
-                    : 'Standalone daily task'}
+                  {quickQuestScope === 'shared'
+                    ? `Both you & ${partnerName ?? 'Partner'} check off separately`
+                    : quickQuestType === 'main'
+                      ? 'Advances a linked Goal'
+                      : 'Standalone daily task'}
                 </span>
               </div>
 
@@ -637,9 +702,11 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
                   value={quickTaskTitle}
                   onChange={(e) => onChangeQuickTaskTitle(e.target.value)}
                   placeholder={
-                    quickQuestType === 'main'
-                      ? 'Add a Main Quest step linked to a goal...'
-                      : 'Add a quick Side Quest...'
+                    quickQuestScope === 'shared'
+                      ? `Add a shared quest with ${partnerName ?? 'Partner'}...`
+                      : quickQuestType === 'main'
+                        ? 'Add a Main Quest step linked to a goal...'
+                        : 'Add a quick Side Quest...'
                   }
                   className="flex-1 min-h-[42px] rounded-xl border border-slate-700/80 bg-[#060a14] px-3.5 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
                 />
@@ -648,12 +715,16 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
                   whileTap={{ scale: 0.97 }}
                   className="min-h-[42px] px-4 rounded-xl system-btn-primary font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  {quickQuestType === 'main' ? 'Add Main' : 'Add Side'}
+                  {quickQuestScope === 'shared'
+                    ? 'Add Shared'
+                    : quickQuestType === 'main'
+                      ? 'Add Main'
+                      : 'Add Side'}
                 </motion.button>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {quickQuestType === 'main' && goals.length > 0 && (
+                {quickQuestScope === 'personal' && quickQuestType === 'main' && goals.length > 0 && (
                   <select
                     aria-label="Parent goal"
                     value={quickTaskGoalId}
@@ -718,6 +789,100 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
         </div>
       ) : (
         <div className="space-y-4">
+          {pendingSharedQuests.length > 0 && (filterMode === 'all' || filterMode === 'side') && (
+            <div className="command-card rounded-2xl overflow-hidden border-violet-500/30">
+              <div className="px-4 py-2.5 border-b border-slate-800/75 flex items-center justify-between gap-2 bg-[#0c0f22]">
+                <div className="flex items-center gap-2">
+                  <Users className="w-3.5 h-3.5 text-violet-300" />
+                  <h3 className="text-xs font-medium text-slate-100">
+                    Partner &amp; shared quests
+                  </h3>
+                  <span className="font-mono text-[11px] tabular-nums text-violet-300">
+                    {pendingSharedQuests.length}
+                  </span>
+                </div>
+              </div>
+              <div className="divide-y divide-slate-800/65">
+                {pendingSharedQuests.map((item) => {
+                  const preview = calculateTaskReward(
+                    item.difficulty,
+                    profile.currentStreak,
+                    Boolean(profile.penalty?.active)
+                  );
+                  const statKey = item.primaryStat ?? 'VIT';
+                  const statXpPreview = getStatXpForDifficulty(item.difficulty);
+                  const partnerDone = Boolean(
+                    partnerUid && item.memberProgress?.[partnerUid]?.completed
+                  );
+                  const isAssigned = item.kind === 'assigned_quest';
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="group px-4 py-3 flex items-center justify-between gap-3 transition-colors hover:bg-slate-800/35"
+                    >
+                      <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.9 }}
+                          transition={{ duration: 0.12 }}
+                          onClick={() => onCompleteSharedQuest?.(item)}
+                          aria-label={`Complete ${item.title}`}
+                          className="mt-0.5 sm:mt-0 w-6 h-6 min-w-[24px] rounded-full border-[1.5px] border-violet-400/80 text-violet-300 hover:bg-violet-500/20 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                        >
+                          <span className="w-1.5 h-1.5 rounded-full bg-current opacity-0 group-hover:opacity-70 transition-opacity" />
+                        </motion.button>
+
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <p className="text-sm font-medium text-[#e6edf3] truncate">
+                            {item.title}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono tabular-nums text-slate-400">
+                            <span className="text-violet-300 font-semibold">
+                              {isAssigned
+                                ? `Assigned by ${partnerName ?? 'Partner'}`
+                                : 'Shared'}
+                            </span>
+                            {!isAssigned && (
+                              <>
+                                <span className="text-slate-600" aria-hidden="true">·</span>
+                                <span className={partnerDone ? 'text-emerald-400' : 'text-slate-400'}>
+                                  {partnerName ?? 'Partner'} {partnerDone ? '✓' : 'pending'}
+                                </span>
+                              </>
+                            )}
+                            <span className="text-slate-600" aria-hidden="true">·</span>
+                            <span className={`font-bold ${RANK_TEXT_COLOR[item.difficulty]}`}>
+                              {item.difficulty}-Rank
+                            </span>
+                            <span className="text-slate-600" aria-hidden="true">·</span>
+                            <span className="text-sky-200/90">+{preview.xp} XP</span>
+                            <span className="text-slate-600" aria-hidden="true">·</span>
+                            <span className="text-slate-300">
+                              {statKey} +{statXpPreview}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {onDeleteSharedQuest && (
+                        <IconActionButton
+                          kick="tilt"
+                          onClick={() => onDeleteSharedQuest(item.id)}
+                          aria-label={`Delete ${item.title}`}
+                          title="Remove shared quest"
+                          className="min-w-[36px] min-h-[36px] rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/12 shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </IconActionButton>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {showMain && (regularMainQuests.length > 0 || filterMode === 'main') && (
             <div className="command-card rounded-2xl overflow-hidden">
               <div className="px-4 py-2.5 border-b border-slate-800/75 flex items-center justify-between gap-2 bg-[#090f1d]">
@@ -810,12 +975,51 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
         </div>
       )}
 
-      {completedTasks.length > 0 && (
+      {(completedTasks.length > 0 || completedSharedQuests.length > 0) && (
         <div className="space-y-2 pt-1">
           <h3 className="text-xs font-medium text-slate-400 px-1">
-            Completed ({completedTasks.length})
+            Completed ({completedTasks.length + completedSharedQuests.length})
           </h3>
           <div ref={completedListRef} className="command-card rounded-2xl divide-y divide-slate-800/55 opacity-75">
+            {completedSharedQuests.map((item) => {
+              const partnerDone = Boolean(
+                partnerUid && item.memberProgress?.[partnerUid]?.completed
+              );
+              const isAssigned = item.kind === 'assigned_quest';
+              return (
+                <div
+                  key={item.id}
+                  className="px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-slate-900/35 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Users className="w-4 h-4 text-violet-300 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-sm text-slate-300 line-through truncate">
+                        {item.title}
+                      </p>
+                      <p className="text-[11px] text-slate-400 font-mono tabular-nums">
+                        <span className="text-violet-300">
+                          {isAssigned
+                            ? `Assigned by ${partnerName ?? 'Partner'}`
+                            : `Shared · You ✓ · ${partnerName ?? 'Partner'} ${partnerDone ? '✓' : 'pending'}`}
+                        </span>{' '}
+                        · {item.difficulty}-Rank
+                      </p>
+                    </div>
+                  </div>
+                  {onDeleteSharedQuest && (
+                    <IconActionButton
+                      kick="tilt"
+                      onClick={() => onDeleteSharedQuest(item.id)}
+                      aria-label={`Remove completed ${item.title}`}
+                      className="min-w-[34px] min-h-[34px] rounded-lg text-slate-600 hover:text-rose-400 shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </IconActionButton>
+                  )}
+                </div>
+              );
+            })}
             {completedTasks.map((task) => {
               const isHabit = Boolean(task.habitId);
               const qType = getTaskQuestType(task);

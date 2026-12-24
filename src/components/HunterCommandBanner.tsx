@@ -77,11 +77,11 @@ export const HunterCommandBanner: React.FC<HunterCommandBannerProps> = ({
         aria-hidden="true"
       />
 
-      <div className="relative z-10 p-6 sm:p-8 flex flex-col gap-6">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div className="flex items-center gap-4 sm:gap-6 min-w-0">
+      <div className="relative z-10 p-4 sm:p-7 flex flex-col gap-4 sm:gap-6">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-6">
+          <div className="flex items-center gap-3.5 sm:gap-5 min-w-0">
             {/* Prominent Hexagonal Rank Emblem */}
-            <div className="relative w-16 h-16 sm:w-[76px] sm:h-[76px] shrink-0 flex items-center justify-center">
+            <div className="relative w-14 h-14 sm:w-[72px] sm:h-[72px] shrink-0 flex items-center justify-center">
               <svg viewBox="0 0 80 80" className="absolute inset-0 w-full h-full" aria-hidden="true">
                 <polygon
                   points="40,4 72,22 72,58 40,76 8,58 8,22"
@@ -97,17 +97,17 @@ export const HunterCommandBanner: React.FC<HunterCommandBannerProps> = ({
                 />
               </svg>
               <div className="relative text-center">
-                <span className={`block font-display text-2xl sm:text-3xl font-semibold leading-none ${accent.text}`}>
+                <span className={`block font-display text-xl sm:text-3xl font-semibold leading-none ${accent.text}`}>
                   {rankTier.rank}
                 </span>
-                <span className="block text-[10px] font-mono text-slate-400 mt-0.5">
+                <span className="block text-[9px] sm:text-[10px] font-mono text-slate-400 mt-0.5">
                   Rank
                 </span>
               </div>
             </div>
 
-            <div className="min-w-0 space-y-1.5">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs text-slate-400">
                 <span className="text-sky-300 font-medium">
                   {profile.equippedTitle || 'Awakened Hunter'}
                 </span>
@@ -119,21 +119,21 @@ export const HunterCommandBanner: React.FC<HunterCommandBannerProps> = ({
                 </span>
               </div>
 
-              <h1 className="font-display text-2xl sm:text-3xl lg:text-4xl font-semibold tracking-tight text-slate-50 truncate">
+              <h1 className="font-display text-xl sm:text-3xl font-semibold tracking-tight text-slate-50 truncate">
                 {profile.displayName}
               </h1>
 
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono tabular-nums text-slate-300 pt-0.5">
+              <div className="flex flex-wrap items-center gap-x-3 sm:gap-x-4 gap-y-1 text-xs font-mono tabular-nums text-slate-300 pt-0.5">
                 <span className="inline-flex items-baseline gap-1.5">
-                  <span className="text-slate-400">Level</span>
-                  <span className="text-base sm:text-lg font-semibold text-slate-50">{lvl.level}</span>
+                  <span className="text-slate-400">Lv</span>
+                  <span className="text-sm sm:text-lg font-semibold text-slate-50">{lvl.level}</span>
                 </span>
                 <span className="text-slate-700" aria-hidden="true">·</span>
-                <span className="inline-flex items-center gap-1.5 text-slate-200">
+                <span className="inline-flex items-center gap-1 text-slate-200">
                   <Flame className="w-3.5 h-3.5 text-amber-400" />
-                  {profile.currentStreak}d streak
+                  {profile.currentStreak}d
                 </span>
-                <span className="inline-flex items-center gap-1.5 text-slate-200">
+                <span className="inline-flex items-center gap-1 text-slate-200">
                   <Coins className="w-3.5 h-3.5 text-violet-300" />
                   {profile.rewardPoints} pts
                 </span>
@@ -145,7 +145,7 @@ export const HunterCommandBanner: React.FC<HunterCommandBannerProps> = ({
             <TactileButton
               onClick={onRequestBriefing}
               disabled={aiInFlight || aiQuotaReached}
-              className="min-h-[38px] px-3.5 rounded-lg border border-slate-700/80 bg-[#0b1120]/85 hover:bg-slate-800/85 text-slate-100 text-xs font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
+              className="min-h-[36px] sm:min-h-[38px] px-3 sm:px-3.5 rounded-lg border border-slate-700/80 bg-[#0b1120]/85 hover:bg-slate-800/85 text-slate-100 text-xs font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5 text-sky-300" />
               <span>{aiInFlight ? 'Thinking…' : 'Briefing'}</span>
@@ -153,10 +153,10 @@ export const HunterCommandBanner: React.FC<HunterCommandBannerProps> = ({
             <TactileButton
               onClick={onOpenShare}
               aria-label="Share hunter card"
-              className="min-h-[38px] px-3 rounded-lg border border-slate-700/80 bg-[#0b1120]/85 hover:bg-slate-800/85 text-slate-200 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="min-h-[36px] sm:min-h-[38px] px-3 rounded-lg border border-slate-700/80 bg-[#0b1120]/85 hover:bg-slate-800/85 text-slate-200 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
               <Share2 className="w-3.5 h-3.5 text-slate-300" />
-              <span className="hidden sm:inline">Share</span>
+              <span>Share</span>
             </TactileButton>
             <TactileButton
               onClick={onOpenNewGoal}

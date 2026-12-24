@@ -9,6 +9,7 @@ interface WelcomeOnboardingViewProps {
   initialAvatarId?: AvatarId;
   initialPrefs: NotificationPrefs;
   isGoogleAccount?: boolean;
+  accountMode?: 'local' | 'email' | 'google';
   userEmail?: string | null;
   onBack?: () => void;
   onCreateProfile: (payload: {
@@ -23,6 +24,7 @@ export const WelcomeOnboardingView: React.FC<WelcomeOnboardingViewProps> = ({
   initialAvatarId = 'shadow_monarch',
   initialPrefs,
   isGoogleAccount = false,
+  accountMode,
   userEmail,
   onBack,
   onCreateProfile,
@@ -102,10 +104,22 @@ export const WelcomeOnboardingView: React.FC<WelcomeOnboardingViewProps> = ({
             <p className="text-sm text-slate-400">
               Set your identity and daily check-in schedule to enter Arise System.
             </p>
-            {isGoogleAccount && (
+            {(accountMode === 'google' || (!accountMode && isGoogleAccount)) && (
               <p className="text-xs text-sky-300 flex items-center gap-1.5 pt-0.5">
                 <Cloud className="w-3.5 h-3.5 shrink-0" />
                 <span>Connected with Google{userEmail ? ` (${userEmail})` : ''}</span>
+              </p>
+            )}
+            {accountMode === 'email' && (
+              <p className="text-xs text-sky-300 flex items-center gap-1.5 pt-0.5">
+                <Cloud className="w-3.5 h-3.5 shrink-0" />
+                <span>Connected with Email{userEmail ? ` (${userEmail})` : ''}</span>
+              </p>
+            )}
+            {accountMode === 'local' && (
+              <p className="text-xs text-violet-300 flex items-center gap-1.5 pt-0.5">
+                <Shield className="w-3.5 h-3.5 shrink-0" />
+                <span>Started locally · Partner Link ready · back up anytime</span>
               </p>
             )}
           </div>

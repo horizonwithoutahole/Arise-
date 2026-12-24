@@ -177,6 +177,7 @@ export function createInitialProfile(uid: string, displayName: string): CloudHun
     dailyHistory: {},
     attributes: createInitialAttributes(),
     recentStatGains: [],
+    claimedBossWeeks: [],
     notificationPrefs: {
       enabled: true,
       reminderTime: '18:00',
@@ -184,6 +185,137 @@ export function createInitialProfile(uid: string, displayName: string): CloudHun
       eodTime: '21:00',
     },
   };
+}
+
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MONTH_KEY_RE = /^\d{4}-\d{2}$/;
+const TIME_HHMM_RE = /^\d{2}:\d{2}$/;
+const VALID_RANKS = new Set<HunterRank>(['E', 'D', 'C', 'B', 'A', 'S', 'SS']);
+const VALID_DIFFICULTIES = new Set<DailyTask['difficulty']>(['E', 'D', 'C', 'B', 'A', 'S']);
+const VALID_GOAL_CATEGORIES = new Set<Goal['category']>([
+  'Fitness',
+  'Career',
+  'Skill',
+  'Mindset',
+  'Finance',
+  'Creative',
+]);
+const VALID_REWARD_CATEGORIES = new Set<RewardItem['category']>([
+  'Leisure',
+  'Entertainment',
+  'Social',
+  'System Buff',
+]);
+const VALID_PENALTY_MODES = new Set(['warning', 'choice', 'dimension', 'recovery']);
+
+function sanitizeDateKey(val: unknown, fallback: string): string {
+  return typeof val === 'string' && DATE_KEY_RE.test(val) ? val : fallback;
+}
+
+function sanitizeOptionalDateKey(val: unknown): string | null {
+  return typeof val === 'string' && DATE_KEY_RE.test(val) ? val : null;
+}
+
+function sanitizeOptionalMonthKey(val: unknown): string | null {
+  return typeof val === 'string' && MONTH_KEY_RE.test(val) ? val : null;
+}
+
+function sanitizeNotificationPrefs(
+  raw: unknown,
+  fallback: NotificationPrefs
+): NotificationPrefs {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const reminderTime =
+    typeof obj.reminderTime === 'string' && TIME_HHMM_RE.test(obj.reminderTime)
+      ? obj.reminderTime
+      : fallback.reminderTime;
+  const eodTime =
+    typeof obj.eodTime === 'string' && TIME_HHMM_RE.test(obj.eodTime)
+      ? obj.eodTime
+      : fallback.eodTime;
+  return {
+    enabled: typeof obj.enabled === 'boolean' ? obj.enabled : fallback.enabled,
+    reminderTime,
+    eodEnabled: typeof obj.eodEnabled === 'boolean' ? obj.eodEnabled : fallback.eodEnabled,
+    eodTime,
+  };
+}
+
+function sanitizeMonthStartSnapshot(
+  raw: unknown,
+  fallback: HunterProfile['monthStartSnapshot'] | null
+): { monthKey: string; level: number; rank: HunterRank } | null {
+  const candidate = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+  if (candidate) {
+    const mk =
+      typeof candidate.monthKey === 'string' && MONTH_KEY_RE.test(candidate.monthKey)
+        ? candidate.monthKey
+        : null;
+    const rank =
+      typeof candidate.rank === 'string' && VALID_RANKS.has(candidate.rank as HunterRank)
+        ? (candidate.rank as HunterRank)
+        : null;
+    const level = Math.min(999, Math.max(1, Math.round(Number(candidate.level) || 1)));
+    if (mk && rank) {
+      return { monthKey: mk, level, rank };
+    }
+  }
+  if (fallback && MONTH_KEY_RE.test(fallback.monthKey) && VALID_RANKS.has(fallback.rank)) {
+    return {
+      monthKey: fallback.monthKey,
+      level: Math.min(999, Math.max(1, Math.round(fallback.level))),
+      rank: fallback.rank,
+    };
+  }
+  return null;
+}
+
+function sanitizePenaltyState(raw: unknown, fallbackDate: string): Record<string, unknown> | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const p = raw as Record<string, unknown>;
+  const clean: Record<string, unknown> = {
+    active: Boolean(p.active),
+    triggeredDate: sanitizeDateKey(p.triggeredDate, fallbackDate),
+    missedTasksCount: Math.min(100, Math.max(0, Math.round(Number(p.missedTasksCount) || 0))),
+    xpDeducted: Math.min(10000, Math.max(0, Math.round(Number(p.xpDeducted) || 0))),
+    recoveryTarget: Math.min(10, Math.max(1, Math.round(Number(p.recoveryTarget) || 1))),
+    recoveryCompleted: Math.min(10, Math.max(0, Math.round(Number(p.recoveryCompleted) || 0))),
+    reason: typeof p.reason === 'string' ? p.reason.trim().slice(0, 200) : '',
+  };
+  if (typeof p.mode === 'string' && VALID_PENALTY_MODES.has(p.mode)) {
+    clean.mode = p.mode;
+  }
+  if (Array.isArray(p.missedRanks)) {
+    clean.missedRanks = p.missedRanks
+      .filter((r): r is DailyTask['difficulty'] => typeof r === 'string' && VALID_DIFFICULTIES.has(r as DailyTask['difficulty']))
+      .slice(0, 20);
+  }
+  if (typeof p.pendingPenaltyXp === 'number' && Number.isFinite(p.pendingPenaltyXp)) {
+    clean.pendingPenaltyXp = Math.min(10000, Math.max(0, Math.round(p.pendingPenaltyXp)));
+  }
+  if (p.dimensionExpiresAt === null) {
+    clean.dimensionExpiresAt = null;
+  } else if (typeof p.dimensionExpiresAt === 'number' && Number.isFinite(p.dimensionExpiresAt)) {
+    clean.dimensionExpiresAt = Math.min(9999999999999, Math.max(0, Math.round(p.dimensionExpiresAt)));
+  }
+  if (p.dimensionSystemTask === null) {
+    clean.dimensionSystemTask = null;
+  } else if (p.dimensionSystemTask && typeof p.dimensionSystemTask === 'object') {
+    const st = p.dimensionSystemTask as Record<string, unknown>;
+    const taskText = typeof st.task === 'string' ? st.task.trim().slice(0, 160) : '';
+    if (taskText.length > 0) {
+      clean.dimensionSystemTask = {
+        task: taskText,
+        minutes: Math.min(30, Math.max(1, Math.round(Number(st.minutes) || 15))),
+      };
+    }
+  }
+  if (p.dimensionPartnerTask === null) {
+    clean.dimensionPartnerTask = null;
+  } else if (typeof p.dimensionPartnerTask === 'string') {
+    clean.dimensionPartnerTask = p.dimensionPartnerTask.trim().slice(0, 120);
+  }
+  return clean;
 }
 
 export function sanitizePartnerTaskBank(items: unknown): string[] {
@@ -218,7 +350,7 @@ export async function ensureCloudUserInitialized(
     };
   }
 ): Promise<void> {
-  const userPath = `users/${uid}`;
+  let currentPath = `users/${uid}`;
   try {
     const userRef = doc(db, 'users', uid);
     const snap = await getDoc(userRef);
@@ -229,61 +361,104 @@ export async function ensureCloudUserInitialized(
     const localSeed = overrides?.seedFromLocal;
     const lp = localSeed?.profile;
 
+    const safeUnlockedBadges = Array.isArray(lp?.unlockedBadgeIds)
+      ? lp.unlockedBadgeIds
+          .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+          .map((id) => id.trim().slice(0, 64))
+          .slice(0, 30)
+      : init.unlockedBadgeIds;
+
     // 1. Commit user document FIRST so subcollection rules' exists(/users/{uid}) passes
+    currentPath = `users/${uid}`;
     await setDoc(userRef, {
       uid: init.uid,
       displayName: (lp?.displayName || init.displayName).trim().slice(0, 80) || 'Hunter',
       equippedTitle: (lp?.equippedTitle || init.equippedTitle).trim().slice(0, 60) || 'The Awakened',
       avatarId: normalizeAvatarId(overrides?.avatarId ?? lp?.avatarId ?? init.avatarId),
       hunterId: getHunterDisplayId(uid, lp?.hunterId),
-      totalXp: Math.max(0, lp?.totalXp ?? init.totalXp),
-      rewardPoints: Math.max(0, lp?.rewardPoints ?? init.rewardPoints),
-      currentStreak: Math.max(0, lp?.currentStreak ?? init.currentStreak),
-      longestStreak: Math.max(0, lp?.longestStreak ?? init.longestStreak),
-      lastActiveDate: lp?.lastActiveDate || init.lastActiveDate,
-      lastRolloverDate: lp?.lastRolloverDate || init.lastRolloverDate,
-      lastEvaluationDate: lp?.lastEvaluationDate ?? null,
-      lastWeeklyEvalDate: lp?.lastWeeklyEvalDate ?? null,
-      lastMonthlyEvalMonth: lp?.lastMonthlyEvalMonth ?? null,
-      monthStartSnapshot: lp?.monthStartSnapshot ?? init.monthStartSnapshot ?? null,
-      tasksCompleted: Math.max(0, lp?.tasksCompleted ?? init.tasksCompleted),
-      goalsCompleted: Math.max(0, lp?.goalsCompleted ?? init.goalsCompleted),
-      penaltiesCleared: Math.max(0, lp?.penaltiesCleared ?? init.penaltiesCleared),
-      streakShields: Math.max(0, Math.min(99, lp?.streakShields ?? init.streakShields)),
-      unlockedBadgeIds: (lp?.unlockedBadgeIds ?? init.unlockedBadgeIds).slice(0, 30),
+      totalXp: Math.min(100000000, Math.max(0, Math.round(Number(lp?.totalXp ?? init.totalXp) || 0))),
+      rewardPoints: Math.min(10000000, Math.max(0, Math.round(Number(lp?.rewardPoints ?? init.rewardPoints) || 0))),
+      currentStreak: Math.min(10000, Math.max(0, Math.round(Number(lp?.currentStreak ?? init.currentStreak) || 0))),
+      longestStreak: Math.min(10000, Math.max(0, Math.round(Number(lp?.longestStreak ?? init.longestStreak) || 0))),
+      lastActiveDate: sanitizeDateKey(lp?.lastActiveDate, init.lastActiveDate),
+      lastRolloverDate: sanitizeDateKey(lp?.lastRolloverDate, init.lastRolloverDate),
+      lastEvaluationDate: sanitizeOptionalDateKey(lp?.lastEvaluationDate),
+      lastWeeklyEvalDate: sanitizeOptionalDateKey(lp?.lastWeeklyEvalDate),
+      lastMonthlyEvalMonth: sanitizeOptionalMonthKey(lp?.lastMonthlyEvalMonth),
+      monthStartSnapshot: sanitizeMonthStartSnapshot(lp?.monthStartSnapshot, init.monthStartSnapshot ?? null),
+      tasksCompleted: Math.min(1000000, Math.max(0, Math.round(Number(lp?.tasksCompleted ?? init.tasksCompleted) || 0))),
+      goalsCompleted: Math.min(100000, Math.max(0, Math.round(Number(lp?.goalsCompleted ?? init.goalsCompleted) || 0))),
+      penaltiesCleared: Math.min(100000, Math.max(0, Math.round(Number(lp?.penaltiesCleared ?? init.penaltiesCleared) || 0))),
+      streakShields: Math.min(99, Math.max(0, Math.round(Number(lp?.streakShields ?? init.streakShields) || 0))),
+      unlockedBadgeIds: safeUnlockedBadges,
       partnerTaskBank: sanitizePartnerTaskBank(lp?.partnerTaskBank),
-      penalty: lp?.penalty ?? null,
+      penalty: sanitizePenaltyState(lp?.penalty, today),
       dailyHistory: pruneDailyHistory(lp?.dailyHistory ?? {}),
       attributes: lp?.attributes ? normalizeAttributes(lp.attributes) : createInitialAttributes(),
       recentStatGains: sanitizeRecentStatGains(lp?.recentStatGains),
-      notificationPrefs: overrides?.notificationPrefs ?? lp?.notificationPrefs ?? init.notificationPrefs,
+      claimedBossWeeks: Array.isArray(lp?.claimedBossWeeks)
+        ? lp.claimedBossWeeks
+            .filter((w): w is string => typeof w === 'string' && w.trim().length > 0)
+            .map((w) => w.trim().slice(0, 64))
+            .slice(-20)
+        : [],
+      notificationPrefs: sanitizeNotificationPrefs(
+        overrides?.notificationPrefs ?? lp?.notificationPrefs,
+        init.notificationPrefs
+      ),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
 
     // 2. Commit goals BEFORE tasks so task rules' exists(/users/{uid}/goals/{goalId}) passes
+    currentPath = `users/${uid}/goals`;
     const goalIdMap = new Map<string, string>();
+    const seenGoalIds = new Set<string>();
     if (localSeed && localSeed.goals.length > 0) {
-      const goalsBatch = writeBatch(db);
+      const goalOps: Array<(b: ReturnType<typeof writeBatch>) => void> = [];
       for (const g of localSeed.goals) {
         const cleanGoalId = sanitizeId(g.id);
         goalIdMap.set(g.id, cleanGoalId);
-        goalsBatch.set(doc(db, 'users', uid, 'goals', cleanGoalId), {
+        if (seenGoalIds.has(cleanGoalId)) continue;
+        seenGoalIds.add(cleanGoalId);
+        const safeCategory = VALID_GOAL_CATEGORIES.has(g.category) ? g.category : 'Fitness';
+        const goalPayload: Record<string, unknown> = {
           id: cleanGoalId,
           ownerId: uid,
-          title: g.title.trim().slice(0, 120) || 'Goal',
-          category: g.category,
-          targetDays: Math.min(365, Math.max(1, Math.round(g.targetDays))),
-          completedSteps: Math.max(0, g.completedSteps),
-          totalSteps: Math.max(1, g.totalSteps),
+          title: (g.title || '').trim().slice(0, 120) || 'Goal',
+          category: safeCategory,
+          targetDays: Math.min(365, Math.max(1, Math.round(Number(g.targetDays) || 30))),
+          completedSteps: Math.min(1000, Math.max(0, Math.round(Number(g.completedSteps) || 0))),
+          totalSteps: Math.min(1000, Math.max(1, Math.round(Number(g.totalSteps) || 1))),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (typeof g.unitLabel === 'string' && g.unitLabel.trim().length > 0) {
+          goalPayload.unitLabel = g.unitLabel.trim().slice(0, 32);
+        }
+        if (typeof g.targetUnits === 'number' && g.targetUnits > 0) {
+          goalPayload.targetUnits = Math.min(100000, roundUnitValue(g.targetUnits));
+        }
+        if (typeof g.completedUnits === 'number' && g.completedUnits >= 0) {
+          goalPayload.completedUnits = Math.min(100000, roundUnitValue(g.completedUnits));
+        }
+        if (typeof g.paused === 'boolean') {
+          goalPayload.paused = g.paused;
+        }
+        if (typeof g.pausedAt === 'string' && DATE_KEY_RE.test(g.pausedAt)) {
+          goalPayload.pausedAt = g.pausedAt;
+        }
+        goalOps.push((b) => b.set(doc(db, 'users', uid, 'goals', cleanGoalId), goalPayload));
       }
-      await goalsBatch.commit();
+      for (let i = 0; i < goalOps.length; i += 400) {
+        const goalsBatch = writeBatch(db);
+        for (const op of goalOps.slice(i, i + 400)) op(goalsBatch);
+        await goalsBatch.commit();
+      }
     } else {
       const starterGoalId = sanitizeId('goal_strength_base');
       goalIdMap.set('starter', starterGoalId);
+      seenGoalIds.add(starterGoalId);
       await setDoc(doc(db, 'users', uid, 'goals', starterGoalId), {
         id: starterGoalId,
         ownerId: uid,
@@ -298,32 +473,56 @@ export async function ensureCloudUserInitialized(
     }
 
     // 3. Commit tasks and rewards now that user & goals exist in Firestore (chunked under 500-op limit)
-    const childWrites: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+    currentPath = `users/${uid}/tasks`;
+    const taskWrites: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+    const seenTaskIds = new Set<string>();
 
     if (localSeed && localSeed.tasks.length > 0) {
       for (const t of localSeed.tasks) {
         const cleanTaskId = sanitizeId(t.id);
-        const qType: QuestType = t.questType ?? (t.goalId === 'side_quest' ? 'side' : 'main');
-        const mappedGoalId =
-          qType === 'side' ? 'side_quest' : goalIdMap.get(t.goalId) ?? sanitizeId(t.goalId);
-        childWrites.push((b) =>
+        if (seenTaskIds.has(cleanTaskId)) continue;
+        seenTaskIds.add(cleanTaskId);
+
+        const isRecovery = Boolean(t.isRecoveryQuest);
+        const rawType: QuestType = t.questType ?? (t.goalId === 'side_quest' ? 'side' : 'main');
+        const hasValidGoal = goalIdMap.has(t.goalId);
+        // Never reference a non-existent goal doc (e.g. deleted local goal) — convert orphaned main quests to side quests
+        const qType: QuestType = !isRecovery && (rawType === 'side' || !hasValidGoal) ? 'side' : rawType;
+        const mappedGoalId = isRecovery
+          ? goalIdMap.get(t.goalId) ?? 'recovery_quest'
+          : qType === 'side'
+            ? 'side_quest'
+            : goalIdMap.get(t.goalId)!;
+        const safeDifficulty = VALID_DIFFICULTIES.has(t.difficulty) ? t.difficulty : 'E';
+
+        taskWrites.push((b) =>
           b.set(doc(db, 'users', uid, 'tasks', cleanTaskId), {
             id: cleanTaskId,
             ownerId: uid,
             goalId: mappedGoalId,
             questType: qType,
-            title: t.title.trim().slice(0, 160) || 'Quest',
-            difficulty: t.difficulty,
-            scheduledDate: t.scheduledDate,
+            title: (t.title || '').trim().slice(0, 160) || 'Quest',
+            difficulty: safeDifficulty,
+            scheduledDate: sanitizeDateKey(t.scheduledDate, today),
             completed: Boolean(t.completed),
-            isRecoveryQuest: Boolean(t.isRecoveryQuest),
-            xpAwarded: Math.max(0, t.xpAwarded ?? 0),
-            rewardPointsAwarded: Math.max(0, t.rewardPointsAwarded ?? 0),
+            isRecoveryQuest: isRecovery,
+            xpAwarded: Math.min(10000, Math.max(0, Math.round(Number(t.xpAwarded) || 0))),
+            rewardPointsAwarded: Math.min(10000, Math.max(0, Math.round(Number(t.rewardPointsAwarded) || 0))),
             ...(t.primaryStat && ATTRIBUTE_KEYS.includes(t.primaryStat)
               ? { primaryStat: t.primaryStat }
               : {}),
             ...(typeof t.statXpAwarded === 'number' && t.statXpAwarded >= 0
               ? { statXpAwarded: Math.min(1000, Math.round(t.statXpAwarded)) }
+              : {}),
+            ...(typeof t.pinned === 'boolean' ? { pinned: t.pinned } : {}),
+            ...(typeof t.estimatedMinutes === 'number' && t.estimatedMinutes >= 1
+              ? { estimatedMinutes: Math.min(720, Math.round(t.estimatedMinutes)) }
+              : {}),
+            ...(typeof t.timeSlotLabel === 'string' && t.timeSlotLabel.trim().length > 0
+              ? { timeSlotLabel: t.timeSlotLabel.trim().slice(0, 32) }
+              : {}),
+            ...(typeof t.placementReason === 'string' && t.placementReason.trim().length > 0
+              ? { placementReason: t.placementReason.trim().slice(0, 160) }
               : {}),
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -370,7 +569,7 @@ export async function ensureCloudUserInitialized(
       ];
 
       for (const t of starterTasks) {
-        childWrites.push((b) =>
+        taskWrites.push((b) =>
           b.set(doc(db, 'users', uid, 'tasks', t.id), {
             id: t.id,
             ownerId: uid,
@@ -396,34 +595,50 @@ export async function ensureCloudUserInitialized(
       }
     }
 
+    for (let i = 0; i < taskWrites.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const op of taskWrites.slice(i, i + 400)) {
+        op(batch);
+      }
+      await batch.commit();
+    }
+
+    currentPath = `users/${uid}/rewards`;
+    const rewardWrites: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+    const seenRewardIds = new Set<string>();
     const rewardsToCreate =
       localSeed && localSeed.rewards.length > 0 ? localSeed.rewards : buildDefaultRewards(uid);
     for (const reward of rewardsToCreate) {
       const cleanRewardId = sanitizeId(reward.id);
-      childWrites.push((b) =>
+      if (seenRewardIds.has(cleanRewardId)) continue;
+      seenRewardIds.add(cleanRewardId);
+      const safeRewardCat = VALID_REWARD_CATEGORIES.has(reward.category)
+        ? reward.category
+        : 'Leisure';
+      rewardWrites.push((b) =>
         b.set(doc(db, 'users', uid, 'rewards', cleanRewardId), {
           id: cleanRewardId,
           ownerId: uid,
-          title: reward.title.trim().slice(0, 100),
-          description: reward.description.trim().slice(0, 240),
-          cost: Math.min(100000, Math.max(1, Math.round(reward.cost))),
-          category: reward.category,
-          redeemedCount: Math.max(0, reward.redeemedCount ?? 0),
+          title: (reward.title || '').trim().slice(0, 100) || 'Reward',
+          description: (reward.description || '').trim().slice(0, 240),
+          cost: Math.min(100000, Math.max(1, Math.round(Number(reward.cost) || 50))),
+          category: safeRewardCat,
+          redeemedCount: Math.min(100000, Math.max(0, Math.round(Number(reward.redeemedCount) || 0))),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         })
       );
     }
 
-    for (let i = 0; i < childWrites.length; i += 400) {
+    for (let i = 0; i < rewardWrites.length; i += 400) {
       const batch = writeBatch(db);
-      for (const op of childWrites.slice(i, i + 400)) {
+      for (const op of rewardWrites.slice(i, i + 400)) {
         op(batch);
       }
       await batch.commit();
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, userPath);
+    handleFirestoreError(error, OperationType.WRITE, currentPath);
   }
 }
 
@@ -484,6 +699,9 @@ export function subscribeUserData(
         dailyHistory: d.dailyHistory ?? {},
         attributes: d.attributes ? normalizeAttributes(d.attributes) : undefined,
         recentStatGains: sanitizeRecentStatGains(d.recentStatGains),
+        claimedBossWeeks: Array.isArray(d.claimedBossWeeks)
+          ? d.claimedBossWeeks.filter((w: unknown) => typeof w === 'string' && w.length <= 16).slice(-20)
+          : [],
         notificationPrefs: {
           enabled: Boolean(d.notificationPrefs?.enabled ?? true),
           reminderTime: String(d.notificationPrefs?.reminderTime ?? '18:00'),
@@ -671,27 +889,40 @@ export async function updateCloudProgression(
 ) {
   const path = `users/${uid}`;
   try {
+    const today = getLocalDateKey();
+    const safeUnlockedBadges = Array.isArray(profile.unlockedBadgeIds)
+      ? profile.unlockedBadgeIds
+          .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+          .map((id) => id.trim().slice(0, 64))
+          .slice(0, 30)
+      : [];
     await updateDoc(doc(db, 'users', uid), {
-      totalXp: Math.max(0, profile.totalXp),
-      rewardPoints: Math.max(0, profile.rewardPoints),
-      currentStreak: Math.max(0, profile.currentStreak),
-      longestStreak: Math.max(0, profile.longestStreak),
-      lastActiveDate: profile.lastActiveDate,
-      lastRolloverDate: profile.lastRolloverDate,
-      lastEvaluationDate: profile.lastEvaluationDate ?? null,
-      lastWeeklyEvalDate: profile.lastWeeklyEvalDate ?? null,
-      lastMonthlyEvalMonth: profile.lastMonthlyEvalMonth ?? null,
-      monthStartSnapshot: profile.monthStartSnapshot ?? null,
-      tasksCompleted: Math.max(0, profile.tasksCompleted),
-      goalsCompleted: Math.max(0, profile.goalsCompleted),
-      penaltiesCleared: Math.max(0, profile.penaltiesCleared),
-      streakShields: Math.max(0, Math.min(99, profile.streakShields)),
-      unlockedBadgeIds: profile.unlockedBadgeIds.slice(0, 30),
-      penalty: profile.penalty ?? null,
+      totalXp: Math.min(100000000, Math.max(0, Math.round(Number(profile.totalXp) || 0))),
+      rewardPoints: Math.min(10000000, Math.max(0, Math.round(Number(profile.rewardPoints) || 0))),
+      currentStreak: Math.min(10000, Math.max(0, Math.round(Number(profile.currentStreak) || 0))),
+      longestStreak: Math.min(10000, Math.max(0, Math.round(Number(profile.longestStreak) || 0))),
+      lastActiveDate: sanitizeDateKey(profile.lastActiveDate, today),
+      lastRolloverDate: sanitizeDateKey(profile.lastRolloverDate, today),
+      lastEvaluationDate: sanitizeOptionalDateKey(profile.lastEvaluationDate),
+      lastWeeklyEvalDate: sanitizeOptionalDateKey(profile.lastWeeklyEvalDate),
+      lastMonthlyEvalMonth: sanitizeOptionalMonthKey(profile.lastMonthlyEvalMonth),
+      monthStartSnapshot: sanitizeMonthStartSnapshot(profile.monthStartSnapshot, null),
+      tasksCompleted: Math.min(1000000, Math.max(0, Math.round(Number(profile.tasksCompleted) || 0))),
+      goalsCompleted: Math.min(100000, Math.max(0, Math.round(Number(profile.goalsCompleted) || 0))),
+      penaltiesCleared: Math.min(100000, Math.max(0, Math.round(Number(profile.penaltiesCleared) || 0))),
+      streakShields: Math.max(0, Math.min(99, Math.round(Number(profile.streakShields) || 0))),
+      unlockedBadgeIds: safeUnlockedBadges,
+      penalty: sanitizePenaltyState(profile.penalty, today),
       dailyHistory: pruneDailyHistory(profile.dailyHistory),
       hunterId: getHunterDisplayId(uid, profile.hunterId),
       attributes: normalizeAttributes(profile.attributes),
       recentStatGains: sanitizeRecentStatGains(profile.recentStatGains),
+      claimedBossWeeks: Array.isArray(profile.claimedBossWeeks)
+        ? profile.claimedBossWeeks
+            .filter((w): w is string => typeof w === 'string' && w.trim().length > 0)
+            .map((w) => w.trim().slice(0, 64))
+            .slice(-20)
+        : [],
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -1573,6 +1804,9 @@ export function subscribeCloudHabits(
             scheduleMode: mode,
             customDays,
             shiftPolicy: policy,
+            timeOfDay: (['morning', 'afternoon', 'evening', 'anytime'].includes(String(d.timeOfDay))
+              ? d.timeOfDay
+              : 'anytime') as RecurringHabit['timeOfDay'],
             paused: Boolean(d.paused),
             createdAt: d.createdAt?.toDate?.()?.toISOString?.() ?? new Date().toISOString(),
           };
@@ -1607,6 +1841,10 @@ export async function saveCloudHabit(uid: string, habit: RecurringHabit) {
       scheduleMode: habit.scheduleMode,
       customDays: cleanDays,
       shiftPolicy: habit.shiftPolicy,
+      timeOfDay:
+        habit.timeOfDay && ['morning', 'afternoon', 'evening', 'anytime'].includes(habit.timeOfDay)
+          ? habit.timeOfDay
+          : 'anytime',
       paused: Boolean(habit.paused),
       updatedAt: serverTimestamp(),
     };

@@ -36,7 +36,17 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { auth, signInWithGoogle, signOutUser } from './lib/firebase';
+import {
+  auth,
+  isProviderDisabledError,
+  linkLocalAccountWithEmail,
+  linkLocalAccountWithGoogle,
+  signInLocally,
+  signInWithEmail,
+  signInWithGoogle,
+  signOutUser,
+  signUpWithEmail,
+} from './lib/firebase';
 import {
   buildDefaultRewards,
   checkCloudProfileExists,
@@ -208,9 +218,35 @@ import { CommandNavigation, CommandTab, SIDEBAR_SPRING } from './components/Comm
 import { HunterCommandBanner } from './components/HunterCommandBanner';
 import { DailyProgressPanel } from './components/DailyProgressPanel';
 import { QuestBoardSection } from './components/QuestBoardSection';
+import { HunterTopQuestsCard } from './components/HunterTopQuestsCard';
+import { WeeklyBossCard } from './components/WeeklyBossCard';
+import { WeeklyActivityCard } from './components/WeeklyActivityCard';
+import { PartnerHubView } from './components/PartnerHubView';
+import { SharedGoalsSection } from './components/SharedGoalsSection';
+import {
+  claimPartnerInvite,
+  clearPartnerLivePenaltyTask,
+  createSharedPartnerItem,
+  deleteSharedPartnerItem,
+  endPartnership,
+  generatePartnerInvite,
+  PartnerInviteDoc,
+  PartnershipDoc,
+  revokePartnerInvite,
+  sendPartnerLivePenaltyTask,
+  SharedPartnerItem,
+  subscribeActivePartnership,
+  syncOwnPartnerMemberSnapshot,
+  syncOwnRotaSnapshot,
+  updatePartnerCuratedPenaltyBank,
+  updateSharedItemMemberProgress,
+} from './lib/partnerStore';
+import { computeWeeklyBossState } from './lib/weeklyBoss';
 import {
   buildHabitTaskId,
   buildMaterializedHabitTask,
+  HabitScheduleMode,
+  HabitTimeOfDay,
   RecurringHabit,
 } from './lib/habits';
 import {
@@ -467,6 +503,8 @@ export default function App() {
     setActiveTab('quests');
   };
   const [user, setUser] = useState<User | null>(null);
+  const [isAnonymousSession, setIsAnonymousSession] = useState(false);
+  const [authUserEmail, setAuthUserEmail] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
 
   const [cloudProfile, setCloudProfile] = useState<CloudHunterProfile | null>(null);
@@ -495,8 +533,17 @@ export default function App() {
   const [quickTaskDifficulty, setQuickTaskDifficulty] = useState<TaskDifficulty>('D');
   const [quickTaskStat, setQuickTaskStat] = useState<'AUTO' | AttributeKey>('AUTO');
   const [quickTaskGoalId, setQuickTaskGoalId] = useState<string>('');
+  const [quickQuestScope, setQuickQuestScope] = useState<'personal' | 'shared'>('personal');
   const [addQuestOpen, setAddQuestOpen] = useState(false);
   const [pulsedStat, setPulsedStat] = useState<AttributeKey | null>(null);
+
+  // Partner System real-time state (kept above all early returns)
+  const [partnership, setPartnership] = useState<PartnershipDoc | null>(null);
+  const [sharedItems, setSharedItems] = useState<SharedPartnerItem[]>([]);
+  const [partnerRota, setPartnerRota] = useState<ShiftRotaState | null>(null);
+  const [activePartnerInvite, setActivePartnerInvite] = useState<PartnerInviteDoc | null>(null);
+  const lastMemberSnapshotKeyRef = useRef<string>('');
+  const lastRotaSnapshotPairRef = useRef<string>('');
 
   const [aiInFlight, setAiInFlight] = useState(false);
   const [aiQuota, setAiQuota] = useState<AIQuotaSnapshot>({
@@ -712,6 +759,8 @@ export default function App() {
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
+      setIsAnonymousSession(Boolean(firebaseUser?.isAnonymous));
+      setAuthUserEmail(firebaseUser?.email ?? null);
       setCloudSyncError(null);
 
       if (unsubDataRef.current) {
@@ -750,17 +799,37 @@ export default function App() {
           setNeedsCloudProfileSetup(false);
           startCloudSubscription(firebaseUser.uid);
         } else if (!hasCompletedOnboardingRef.current) {
-          // Brand-new Google user coming from Log In page -> finish profile creation on Welcome page
+          // Brand-new session coming from Log In page -> finish profile creation on Welcome page
           setNeedsCloudProfileSetup(true);
           setOnboardingStep('welcome');
         } else {
-          // Local user syncing their local progress & profile into a new Google account
+          // Local user activating Partner Link / syncing their local progress into this UID
           const latestLocal = localSnapshotRef.current;
           await ensureCloudUserInitialized(
             firebaseUser.uid,
             latestLocal.profile.displayName || firebaseUser.displayName || 'Hunter',
             { seedFromLocal: latestLocal }
           );
+          // Also migrate any local shift rota entries & recurring habits seamlessly
+          try {
+            const localRota = loadLocalRotaState();
+            await saveCloudRotaSettings(firebaseUser.uid, localRota.settings);
+            const entriesByMonth: Record<string, ShiftRotaState['entries']> = {};
+            for (const [dateKey, entry] of Object.entries(localRota.entries)) {
+              const mk = dateKey.slice(0, 7);
+              if (!entriesByMonth[mk]) entriesByMonth[mk] = {};
+              entriesByMonth[mk][dateKey] = entry;
+            }
+            for (const [mk, monthEntries] of Object.entries(entriesByMonth)) {
+              await saveCloudRotaMonth(firebaseUser.uid, mk, monthEntries);
+            }
+            const localHabits = loadLocalHabits();
+            for (const h of localHabits) {
+              await saveCloudHabit(firebaseUser.uid, h);
+            }
+          } catch {
+            // Non-blocking best-effort migration of secondary local collections
+          }
           setNeedsCloudProfileSetup(false);
           startCloudSubscription(firebaseUser.uid);
         }
@@ -768,12 +837,12 @@ export default function App() {
         const msg =
           err instanceof Error
             ? err.message
-            : 'Unable to sync with Google cloud storage.';
-        console.error('Google sync error:', err);
+            : 'Unable to sync with cloud storage.';
+        console.error('Cloud sync error:', err);
         setCloudSyncError(msg);
         showToast(
           'Cloud Sync Error',
-          'Could not connect to Google cloud storage. Continuing with local data.',
+          'Could not connect to cloud storage. Continuing with local data.',
           'penalty'
         );
       } finally {
@@ -1181,6 +1250,57 @@ export default function App() {
       }
     };
   }, []);
+
+  // Partner System: real-time subscription to active partnership, shared items & partner rota
+  useEffect(() => {
+    if (!isCloudMode || !user) {
+      setPartnership(null);
+      setSharedItems([]);
+      setPartnerRota(null);
+      setActivePartnerInvite(null);
+      setQuickQuestScope('personal');
+      lastMemberSnapshotKeyRef.current = '';
+      lastRotaSnapshotPairRef.current = '';
+      return;
+    }
+
+    const unsub = subscribeActivePartnership(user.uid, {
+      onPartnership: (next) => {
+        setPartnership(next);
+        if (next) {
+          setActivePartnerInvite(null);
+        } else {
+          setQuickQuestScope('personal');
+          lastMemberSnapshotKeyRef.current = '';
+          lastRotaSnapshotPairRef.current = '';
+        }
+      },
+      onSharedItems: setSharedItems,
+      onPartnerRota: setPartnerRota,
+    });
+
+    return () => unsub();
+  }, [isCloudMode, user]);
+
+  // Partner System: mirror own profile summary & live Penalty Dimension status into partnership doc
+  useEffect(() => {
+    if (!isCloudMode || !user || !partnership) return;
+    const inPenaltyDim = profile.penalty?.mode === 'dimension';
+    const penExp = inPenaltyDim ? (profile.penalty?.dimensionExpiresAt ?? 0) : 0;
+    const fingerprint = `${partnership.id}|${profile.displayName}|${profile.totalXp}|${profile.currentStreak}|${profile.avatarId ?? ''}|${inPenaltyDim ? 1 : 0}|${penExp}`;
+    if (lastMemberSnapshotKeyRef.current === fingerprint) return;
+    lastMemberSnapshotKeyRef.current = fingerprint;
+    void syncOwnPartnerMemberSnapshot(partnership.id, user.uid, profile);
+  }, [isCloudMode, user, partnership, profile]);
+
+  // Partner System: ensure own rota snapshot is mirrored when pairing activates
+  useEffect(() => {
+    if (!isCloudMode || !user || !partnership) return;
+    const pairKey = `${partnership.id}:${user.uid}`;
+    if (lastRotaSnapshotPairRef.current === pairKey) return;
+    lastRotaSnapshotPairRef.current = pairKey;
+    void syncOwnRotaSnapshot(partnership.id, user.uid, rota);
+  }, [isCloudMode, user, partnership, rota]);
 
   // Idempotent recurring habit materialization for the viewed date (>= today)
   useEffect(() => {
@@ -1635,8 +1755,10 @@ export default function App() {
       notify({
         type: 'info',
         stamp: 'AWAKENED',
-        title: 'Cloud Hunter Profile Created',
-        body: `Welcome, ${payload.displayName}. Your profile is synced across devices.`,
+        title: user.isAnonymous ? 'Hunter Profile Created' : 'Cloud Hunter Profile Created',
+        body: user.isAnonymous
+          ? `Welcome, ${payload.displayName}. You started locally — Partner Link is ready anytime.`
+          : `Welcome, ${payload.displayName}. Your profile is synced across devices.`,
       });
       return;
     }
@@ -1667,6 +1789,64 @@ export default function App() {
     await signInWithGoogle();
   };
 
+  const handleStartLocallyFromGate = async () => {
+    setCloudSyncError(null);
+    try {
+      await signInLocally();
+    } catch (err) {
+      if (isProviderDisabledError(err)) {
+        // Fallback smoothly to offline local onboarding if Anonymous isn't enabled in Firebase Console yet
+        setOnboardingStep('welcome');
+        return;
+      }
+      throw err;
+    }
+  };
+
+  const handleStartLocallyInApp = async () => {
+    setCloudSyncError(null);
+    await signInLocally();
+    showToast(
+      'Local Session Ready',
+      'Partner Link is now active on this device. Back up with Email or Google anytime.',
+      'info'
+    );
+  };
+
+  const handleSignInWithEmail = async (email: string, password: string) => {
+    setCloudSyncError(null);
+    await signInWithEmail(email, password);
+  };
+
+  const handleSignUpWithEmail = async (email: string, password: string) => {
+    setCloudSyncError(null);
+    await signUpWithEmail(email, password);
+  };
+
+  const handleLinkWithEmail = async (email: string, password: string) => {
+    const result = await linkLocalAccountWithEmail(email, password);
+    setUser(result.user);
+    setIsAnonymousSession(Boolean(result.user.isAnonymous));
+    setAuthUserEmail(result.user.email ?? email.trim());
+    showToast(
+      'Account Backed Up',
+      'Your local progress and Partner Link are now synced to your email across devices.',
+      'info'
+    );
+  };
+
+  const handleLinkWithGoogle = async () => {
+    const result = await linkLocalAccountWithGoogle();
+    setUser(result.user);
+    setIsAnonymousSession(Boolean(result.user.isAnonymous));
+    setAuthUserEmail(result.user.email ?? null);
+    showToast(
+      'Account Backed Up',
+      'Your local progress and Partner Link are now synced to your Google account.',
+      'info'
+    );
+  };
+
   if (!authReady || Boolean(user && !cloudProfile && !needsCloudProfileSetup && !cloudSyncError)) {
     return (
       <div className="min-h-screen system-backdrop text-slate-100 flex items-center justify-center p-6">
@@ -1678,13 +1858,19 @@ export default function App() {
   }
 
   if (user && needsCloudProfileSetup) {
+    const onboardingAccountMode: 'local' | 'email' | 'google' = isAnonymousSession
+      ? 'local'
+      : user.providerData.some((p) => p.providerId === 'google.com')
+        ? 'google'
+        : 'email';
     return (
       <WelcomeOnboardingView
         initialName={user.displayName || ''}
         initialAvatarId={localSnapshot.profile.avatarId}
         initialPrefs={localSnapshot.profile.notificationPrefs}
-        isGoogleAccount={true}
-        userEmail={user.email}
+        isGoogleAccount={onboardingAccountMode === 'google'}
+        accountMode={onboardingAccountMode}
+        userEmail={authUserEmail}
         onBack={async () => {
           await signOutUser();
           setOnboardingStep('login');
@@ -1700,7 +1886,9 @@ export default function App() {
         <LoginGateView
           externalError={cloudSyncError}
           onSignInWithGoogle={handleLoginGateGoogleSignIn}
-          onContinueLocally={() => setOnboardingStep('welcome')}
+          onSignInWithEmail={handleSignInWithEmail}
+          onSignUpWithEmail={handleSignUpWithEmail}
+          onStartLocally={handleStartLocallyFromGate}
         />
       );
     }
@@ -1715,6 +1903,7 @@ export default function App() {
         initialAvatarId={localSnapshot.profile.avatarId}
         initialPrefs={localSnapshot.profile.notificationPrefs}
         isGoogleAccount={false}
+        accountMode="local"
         onBack={() => setOnboardingStep('login')}
         onCreateProfile={handleCreateProfile}
       />
@@ -1870,18 +2059,30 @@ export default function App() {
       commitLocalSnapshot((prev) => ({
         ...prev,
         profile: draftProfile,
-        tasks: prev.tasks.map((t) =>
-          t.id === task.id
-            ? {
-                ...t,
+        tasks: prev.tasks.some((t) => t.id === task.id)
+          ? prev.tasks.map((t) =>
+              t.id === task.id
+                ? {
+                    ...t,
+                    completed: true,
+                    xpAwarded: xp,
+                    rewardPointsAwarded: rewardPoints,
+                    primaryStat,
+                    statXpAwarded: statXpGain,
+                  }
+                : t
+            )
+          : [
+              {
+                ...task,
                 completed: true,
                 xpAwarded: xp,
                 rewardPointsAwarded: rewardPoints,
                 primaryStat,
                 statXpAwarded: statXpGain,
-              }
-            : t
-        ),
+              },
+              ...prev.tasks,
+            ],
         goals: prev.goals.map((g) =>
           g.id === task.goalId
             ? { ...g, completedSteps: Math.min(g.totalSteps, g.completedSteps + 1) }
@@ -2314,8 +2515,312 @@ export default function App() {
     }
   };
 
+  const partnerUid =
+    partnership && user ? (partnership.memberUids.find((id) => id !== user.uid) ?? null) : null;
+  const partnerMember =
+    partnership && partnerUid ? (partnership.members?.[partnerUid] ?? null) : null;
+  const partnerName = partnerMember?.displayName ?? null;
+  const isPaired = Boolean(partnership && partnerUid && partnerMember);
+  const partnerInPenalty = Boolean(partnerMember?.inPenaltyDimension);
+  const partnerCuratedPenaltyBank =
+    (partnership && user ? partnership.penaltyBankFor?.[user.uid] : undefined) ?? [];
+  const effectivePenaltyPartnerBank =
+    isPaired && partnerCuratedPenaltyBank.length > 0
+      ? partnerCuratedPenaltyBank
+      : (profile.partnerTaskBank ?? []);
+  const livePartnerPenaltyTask =
+    partnership && user ? (partnership.livePenaltyTaskFor?.[user.uid] ?? null) : null;
+
+  const awardPersonalXpForSharedAction = async (opts: {
+    title: string;
+    difficulty: TaskDifficulty;
+    primaryStat?: AttributeKey;
+    categoryLabel: string;
+    toastStamp: string;
+    toastTitle: string;
+  }) => {
+    const prevLevel = getLevelProgress(profile.totalXp).level;
+    const prevRank = getRankFromXp(profile.totalXp).rank;
+    const isPenaltyActive = Boolean(profile.penalty?.active);
+    const { xp, rewardPoints } = calculateTaskReward(
+      opts.difficulty,
+      profile.currentStreak,
+      isPenaltyActive
+    );
+    const nextStreak =
+      profile.lastActiveDate !== todayKey && profile.currentStreak === 0
+        ? 1
+        : profile.currentStreak;
+    const nextLastActive =
+      profile.lastActiveDate !== todayKey && profile.currentStreak === 0
+        ? todayKey
+        : profile.lastActiveDate;
+
+    const statKey = opts.primaryStat ?? inferPrimaryStat(opts.title, opts.categoryLabel, 'side');
+    const statXpGain = getStatXpForDifficulty(opts.difficulty);
+    const attrResult = awardAttributeXp(
+      profile.attributes ?? createInitialAttributes(),
+      statKey,
+      statXpGain
+    );
+    const nextRecentStatGains = appendRecentStatGain(profile.recentStatGains, {
+      taskTitle: opts.title,
+      stat: statKey,
+      xp: statXpGain,
+      leveledUp: attrResult.leveledUp,
+      newLevel: attrResult.newLevel,
+    });
+    const nextDailyHistory = recordDailyActivity(profile.dailyHistory, todayKey, {
+      completedDelta: 1,
+      totalHint: todayAllTasks.length + 1,
+      xpGainedDelta: xp,
+      streakValue: nextStreak,
+      rankCompleted: opts.difficulty,
+      categoryCompleted: opts.categoryLabel,
+    });
+
+    const draftProfile: CloudHunterProfile = {
+      ...profile,
+      hunterId: getHunterDisplayId(profile.uid, profile.hunterId),
+      totalXp: profile.totalXp + xp,
+      rewardPoints: profile.rewardPoints + rewardPoints,
+      currentStreak: nextStreak,
+      longestStreak: Math.max(profile.longestStreak, nextStreak),
+      lastActiveDate: nextLastActive,
+      tasksCompleted: profile.tasksCompleted + 1,
+      dailyHistory: nextDailyHistory,
+      attributes: attrResult.nextAttributes,
+      recentStatGains: nextRecentStatGains,
+    };
+    draftProfile.unlockedBadgeIds = evaluateUnlockedBadges(draftProfile, opts.difficulty);
+    latestProfileRef.current = draftProfile;
+
+    if (isCloudMode && user) {
+      await updateCloudProgression(user.uid, draftProfile);
+    } else {
+      commitLocalSnapshot((prev) => ({ ...prev, profile: draftProfile }));
+    }
+
+    const newLevel = getLevelProgress(draftProfile.totalXp).level;
+    const newRank = getRankFromXp(draftProfile.totalXp).rank;
+    notify({
+      type: 'quest_complete',
+      stamp: opts.toastStamp,
+      title: opts.toastTitle,
+      body: `"${opts.title}" · +${xp} XP · +${rewardPoints} pts · ${statKey} +${statXpGain}`,
+      stats: { xp, points: rewardPoints },
+    });
+    emitNewlyUnlockedRewards(profile, draftProfile, prevLevel, prevRank, newLevel, newRank);
+  };
+
+  const handleGeneratePartnerInvite = async () => {
+    if (!isCloudMode || !user) return;
+    const invite = await generatePartnerInvite(user.uid, profile, activePartnerInvite?.code);
+    setActivePartnerInvite(invite);
+    notify({
+      type: 'info',
+      stamp: 'CODE READY',
+      title: 'Single-Use Partner Code Ready',
+      body: `Share ${invite.code} with your partner. Valid for 24 hours.`,
+    });
+  };
+
+  const handleRevokePartnerInvite = async () => {
+    if (!activePartnerInvite?.code) return;
+    await revokePartnerInvite(activePartnerInvite.code);
+    setActivePartnerInvite(null);
+  };
+
+  const handleClaimPartnerInvite = async (code: string) => {
+    if (!isCloudMode || !user) return;
+    await claimPartnerInvite(code, user.uid, profile, rota);
+    notify({
+      type: 'quest_complete',
+      stamp: 'PARTNER LINKED',
+      title: 'Partner Connected',
+      body: 'Shared quests, goals, habits, rota, and Penalty trials are now live.',
+    });
+  };
+
+  const handleEndPartnership = async () => {
+    if (!partnership) return;
+    await endPartnership(partnership.id);
+    notify({
+      type: 'info',
+      stamp: 'UNPAIRED',
+      title: 'Partner Link Ended',
+      body: 'Your profile and calendar have returned to personal mode.',
+    });
+  };
+
+  const handleAssignQuestToPartner = async (draft: {
+    title: string;
+    difficulty: TaskDifficulty;
+    primaryStat: AttributeKey;
+    scheduledDate: string;
+  }) => {
+    if (!partnership || !user || !partnerUid) return;
+    await createSharedPartnerItem(partnership, user.uid, {
+      kind: 'assigned_quest',
+      assigneeUid: partnerUid,
+      title: draft.title,
+      difficulty: draft.difficulty,
+      primaryStat: draft.primaryStat,
+      scheduledDate: draft.scheduledDate,
+    });
+    notify({
+      type: 'info',
+      stamp: 'QUEST ASSIGNED',
+      title: `Assigned to ${partnerName ?? 'Partner'}`,
+      body: `"${draft.title}" was added to their Quests board for ${draft.scheduledDate}.`,
+    });
+  };
+
+  const handleCompleteSharedQuest = async (item: SharedPartnerItem) => {
+    if (!partnership || !user) return;
+    if (item.memberProgress?.[user.uid]?.completed) return;
+    await updateSharedItemMemberProgress(partnership.id, item.id, user.uid, {
+      completed: true,
+      completedAt: new Date().toISOString(),
+    });
+    await awardPersonalXpForSharedAction({
+      title: item.title,
+      difficulty: item.difficulty,
+      primaryStat: item.primaryStat,
+      categoryLabel: item.kind === 'assigned_quest' ? 'Partner Assigned' : 'Shared Quest',
+      toastStamp: item.kind === 'assigned_quest' ? 'PARTNER QUEST' : 'SHARED QUEST',
+      toastTitle: 'Quest Completed',
+    });
+  };
+
+  const handleDeleteSharedPartnerItem = async (itemId: string) => {
+    if (!partnership) return;
+    await deleteSharedPartnerItem(partnership.id, itemId);
+  };
+
+  const handleCreateSharedGoal = async (draft: {
+    title: string;
+    category: Goal['category'];
+    difficulty: TaskDifficulty;
+    targetUnits: number;
+    unitLabel: string;
+  }) => {
+    if (!partnership || !user) return;
+    await createSharedPartnerItem(partnership, user.uid, {
+      kind: 'shared_goal',
+      title: draft.title,
+      category: draft.category,
+      difficulty: draft.difficulty,
+      targetUnits: draft.targetUnits,
+      unitLabel: draft.unitLabel,
+    });
+    notify({
+      type: 'info',
+      stamp: 'SHARED GOAL',
+      title: 'Shared Goal Created',
+      body: `"${draft.title}" is now synced with ${partnerName ?? 'Partner'}.`,
+    });
+  };
+
+  const handleLogSharedGoalProgress = async (item: SharedPartnerItem, deltaUnits: number) => {
+    if (!partnership || !user || deltaUnits <= 0) return;
+    const prevProg = item.memberProgress?.[user.uid];
+    const target = Math.max(1, item.targetUnits ?? 1);
+    const prevUnits = prevProg?.completedUnits ?? 0;
+    const nextUnits = Math.round((prevUnits + deltaUnits) * 100) / 100;
+    const justCompleted = !prevProg?.completed && nextUnits >= target;
+    await updateSharedItemMemberProgress(partnership.id, item.id, user.uid, {
+      completed: Boolean(prevProg?.completed || nextUnits >= target),
+      completedUnits: nextUnits,
+      ...(justCompleted ? { completedAt: new Date().toISOString() } : {}),
+    });
+    if (justCompleted) {
+      await awardPersonalXpForSharedAction({
+        title: item.title,
+        difficulty: item.difficulty,
+        primaryStat: item.primaryStat,
+        categoryLabel: item.category ?? 'Shared Goal',
+        toastStamp: 'SHARED GOAL',
+        toastTitle: 'Shared Goal Target Reached!',
+      });
+    } else {
+      notify({
+        type: 'info',
+        stamp: 'PROGRESS LOGGED',
+        title: item.title,
+        body: `Logged +${deltaUnits} ${item.unitLabel ?? 'units'} (${nextUnits}/${target}).`,
+      });
+    }
+  };
+
+  const handleCreateSharedHabit = async (draft: {
+    title: string;
+    difficulty: TaskDifficulty;
+    primaryStat?: AttributeKey;
+    scheduleMode: HabitScheduleMode;
+    customDays: number[];
+    timeOfDay: HabitTimeOfDay;
+  }) => {
+    if (!partnership || !user) return;
+    await createSharedPartnerItem(partnership, user.uid, {
+      kind: 'shared_habit',
+      title: draft.title,
+      difficulty: draft.difficulty,
+      primaryStat: draft.primaryStat,
+      scheduleMode: draft.scheduleMode,
+      customDays: draft.customDays,
+      timeOfDay: draft.timeOfDay,
+    });
+    notify({
+      type: 'info',
+      stamp: 'SHARED HABIT',
+      title: 'Shared Habit Created',
+      body: `"${draft.title}" now appears on both your and ${partnerName ?? 'Partner'}'s Habits boards.`,
+    });
+  };
+
+  const handleCompleteSharedHabitToday = async (item: SharedPartnerItem) => {
+    if (!partnership || !user) return;
+    const prevDates = item.memberProgress?.[user.uid]?.completedDates ?? [];
+    if (prevDates.includes(todayKey)) return;
+    await updateSharedItemMemberProgress(partnership.id, item.id, user.uid, {
+      completed: true,
+      completedAt: new Date().toISOString(),
+      completedDates: [...prevDates, todayKey],
+    });
+    await awardPersonalXpForSharedAction({
+      title: item.title,
+      difficulty: item.difficulty,
+      primaryStat: item.primaryStat,
+      categoryLabel: 'Shared Habit',
+      toastStamp: 'SHARED HABIT',
+      toastTitle: 'Habit Checked In',
+    });
+  };
+
+  const handleSavePartnerPenaltyBank = async (tasksList: string[]) => {
+    if (!partnership || !partnerUid) return;
+    await updatePartnerCuratedPenaltyBank(partnership.id, partnerUid, tasksList);
+  };
+
+  const handleSendLivePartnerPenaltyTask = async (taskText: string) => {
+    if (!partnership || !user || !partnerUid) return;
+    await sendPartnerLivePenaltyTask(partnership.id, partnerUid, user.uid, taskText);
+    notify({
+      type: 'info',
+      stamp: 'LIVE TRIAL SENT',
+      title: `Sent to ${partnerName ?? 'Partner'}`,
+      body: `"${taskText}" is now live inside their Penalty Dimension modal.`,
+    });
+  };
+
+  const handleClearLivePartnerPenaltyTask = async () => {
+    if (!partnership || !partnerUid) return;
+    await clearPartnerLivePenaltyTask(partnership.id, partnerUid);
+  };
+
   const handleDrawPartnerTask = async (): Promise<string | null> => {
-    const bank = sanitizePartnerTaskBank(profile.partnerTaskBank);
+    const bank = sanitizePartnerTaskBank(effectivePenaltyPartnerBank);
     if (bank.length === 0 || !profile.penalty || profile.penalty.mode !== 'dimension') {
       return null;
     }
@@ -2352,6 +2857,9 @@ export default function App() {
 
     if (isCloudMode && user) {
       await updateCloudProgression(user.uid, draftProfile);
+      if (partnership && livePartnerPenaltyTask) {
+        void clearPartnerLivePenaltyTask(partnership.id, user.uid);
+      }
     } else {
       commitLocalSnapshot((prev) => ({ ...prev, profile: draftProfile }));
     }
@@ -2460,6 +2968,29 @@ export default function App() {
     const cleanTitle = quickTaskTitle.trim();
     if (!cleanTitle) return;
     const targetDateKey = explicitDateKey || selectedDate;
+
+    if (isPaired && quickQuestScope === 'shared' && partnership && user) {
+      const resolvedStat =
+        quickTaskStat === 'AUTO'
+          ? inferPrimaryStat(cleanTitle, 'Shared Quest', 'side')
+          : quickTaskStat;
+      await createSharedPartnerItem(partnership, user.uid, {
+        kind: 'shared_quest',
+        title: cleanTitle,
+        difficulty: quickTaskDifficulty,
+        primaryStat: resolvedStat,
+        scheduledDate: targetDateKey,
+      });
+      setQuickTaskTitle('');
+      setQuickTaskStat('AUTO');
+      notify({
+        type: 'info',
+        stamp: 'SHARED QUEST',
+        title: 'Shared Quest Added',
+        body: `"${cleanTitle}" is now live for you and ${partnerName ?? 'Partner'}.`,
+      });
+      return;
+    }
 
     if (quickQuestType === 'side') {
       const resolvedStat =
@@ -2653,6 +3184,9 @@ export default function App() {
           }
         }
         await saveCloudRotaMonth(user.uid, mk, monthEntries);
+      }
+      if (partnership) {
+        void syncOwnRotaSnapshot(partnership.id, user.uid, nextRota);
       }
     }
 
@@ -2932,6 +3466,83 @@ export default function App() {
     }
     if (isCloudMode && user) {
       await deleteCloudHabit(user.uid, habitId);
+    }
+  };
+
+  const handleCompleteHabitToday = async (habit: RecurringHabit) => {
+    const existing = tasks.find(
+      (t) => t.habitId === habit.id && t.scheduledDate === todayKey
+    );
+    if (existing) {
+      if (existing.completed) return;
+      await handleCompleteTask(existing);
+      return;
+    }
+
+    const materialized = buildMaterializedHabitTask(habit, todayKey, rota, goals);
+    if (!materialized) return;
+
+    if (isCloudMode && user) {
+      await ensureCloudHabitTask(user.uid, materialized);
+    }
+    await handleCompleteTask(materialized);
+  };
+
+  const handleClaimWeeklyBossReward = async () => {
+    const state = computeWeeklyBossState(profile, tasks, todayKey);
+    if (!state.defeated || state.claimed) return;
+
+    const prevLevel = getLevelProgress(profile.totalXp).level;
+    const prevRank = getRankFromXp(profile.totalXp).rank;
+    const newTotalXp = profile.totalXp + state.rewardXp;
+    const nextClaimed = Array.from(
+      new Set([...(profile.claimedBossWeeks ?? []), state.weekKey])
+    ).slice(-20);
+
+    const nextProfile: CloudHunterProfile = {
+      ...profile,
+      totalXp: newTotalXp,
+      rewardPoints: profile.rewardPoints + state.rewardPoints,
+      claimedBossWeeks: nextClaimed,
+    };
+    nextProfile.unlockedBadgeIds = evaluateUnlockedBadges(nextProfile);
+
+    if (isCloudMode && user) {
+      await updateCloudProgression(user.uid, nextProfile);
+    } else {
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        profile: nextProfile,
+      }));
+    }
+
+    const newLevel = getLevelProgress(newTotalXp).level;
+    const newRank = getRankFromXp(newTotalXp).rank;
+
+    notify({
+      type: 'quest_complete',
+      stamp: 'WEEKLY RAID CLEARED',
+      title: `${state.boss.name} Defeated`,
+      body: `Raid chest claimed! +${state.rewardXp} XP and +${state.rewardPoints} pts awarded.`,
+      stats: {
+        xp: state.rewardXp,
+        points: state.rewardPoints,
+      },
+    });
+
+    if (newLevel > prevLevel) {
+      notify({
+        type: 'level_up',
+        title: `Level ${newLevel} Reached`,
+        body: `Weekly raid victory pushed you to Level ${newLevel}.`,
+      });
+    }
+    if (newRank !== prevRank) {
+      notify({
+        type: 'rank_up',
+        title: `Promoted to ${newRank}-Rank`,
+        body: `Your raid conquest unlocked ${newRank}-Rank Hunter status.`,
+      });
     }
   };
 
@@ -3828,8 +4439,8 @@ export default function App() {
 
   const todayMainPending = todayPendingTasks.filter((t) => getTaskQuestType(t) === 'main');
   const todaySidePending = todayPendingTasks.filter((t) => getTaskQuestType(t) === 'side');
-  const todayCompletedTasks = todayAllTasks.filter((t) => t.completed);
   const todayAvailability = computeDayAvailability({ dateKey: todayKey, rota });
+  const weeklyBossState = computeWeeklyBossState(profile, tasks, todayKey);
   const activeHabitsCount = habits.filter((h) => !h.paused).length;
   const hasPenaltyAlert =
     profile.penalty?.mode === 'choice' ||
@@ -3860,6 +4471,7 @@ export default function App() {
           activeHabitsCount={activeHabitsCount}
           pendingTodayCount={todayPendingTasks.length}
           hasPenaltyAlert={hasPenaltyAlert}
+          partnerInPenalty={partnerInPenalty}
           autoCollapse={sidebarAutoCollapse}
           onToggleAutoCollapse={toggleSidebarAutoCollapse}
           onExpandedChange={setSidebarExpanded}
@@ -3912,7 +4524,7 @@ export default function App() {
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0, transition: tabEnterTransition }}
                   exit={{ opacity: 0, y: -6, transition: tabExitTransition }}
-                  className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 pb-8 space-y-6"
+                  className="max-w-[1360px] mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-8 space-y-4 sm:space-y-6"
                 >
                   <HunterCommandBanner
                     profile={profile}
@@ -3954,8 +4566,28 @@ export default function App() {
                     </div>
                   )}
 
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                    <div className="lg:col-span-4 order-1 lg:order-2">
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
+                    <div className="lg:col-span-7 space-y-4 sm:space-y-5">
+                      <HunterTopQuestsCard
+                        profile={profile}
+                        goals={goals}
+                        pendingTasks={todayPendingTasks}
+                        completedCount={todayCompletedCount}
+                        getTaskQuestType={getTaskQuestType}
+                        onCompleteTask={handleCompleteTask}
+                        onOpenQuestsTab={() => {
+                          setSelectedDate(todayKey);
+                          setActiveTab('quests');
+                        }}
+                      />
+
+                      <WeeklyBossCard
+                        bossState={weeklyBossState}
+                        onClaimReward={handleClaimWeeklyBossReward}
+                      />
+                    </div>
+
+                    <div className="lg:col-span-5 space-y-4 sm:space-y-5">
                       <DailyProgressPanel
                         completedCount={todayCompletedCount}
                         totalCount={todayAllTasks.length}
@@ -3968,39 +4600,11 @@ export default function App() {
                         onOpenCalendar={() => setActiveTab('calendar')}
                         onOpenHabits={() => setActiveTab('habits')}
                       />
-                    </div>
 
-                    <div className="lg:col-span-8 order-2 lg:order-1">
-                      <QuestBoardSection
-                        layoutIdPrefix="hunter"
+                      <WeeklyActivityCard
                         profile={profile}
-                        goals={goals}
-                        pendingMainQuests={todayMainPending}
-                        pendingSideQuests={todaySidePending}
-                        completedTasks={todayCompletedTasks}
-                        selectedDate={todayKey}
+                        tasks={tasks}
                         todayKey={todayKey}
-                        addQuestOpen={addQuestOpen}
-                        onToggleAddQuest={() => setAddQuestOpen((prev) => !prev)}
-                        quickQuestType={quickQuestType}
-                        onChangeQuickQuestType={setQuickQuestType}
-                        quickTaskTitle={quickTaskTitle}
-                        onChangeQuickTaskTitle={setQuickTaskTitle}
-                        quickTaskGoalId={quickTaskGoalId}
-                        onChangeQuickTaskGoalId={setQuickTaskGoalId}
-                        quickTaskDifficulty={quickTaskDifficulty}
-                        onChangeQuickTaskDifficulty={setQuickTaskDifficulty}
-                        quickTaskStat={quickTaskStat}
-                        onChangeQuickTaskStat={setQuickTaskStat}
-                        onSubmitQuickAdd={(e) => void handleQuickAddTask(e, todayKey)}
-                        onCompleteTask={handleCompleteTask}
-                        onTogglePinTask={(t) => void handleTogglePinTask(t)}
-                        onOpenSplitTask={(t) => setSplitTargetTask(t)}
-                        onMarkTaskMissed={handleMarkTaskMissed}
-                        onDeleteTask={handleDeleteTask}
-                        onOpenPlanner={() => setPlannerOpen(true)}
-                        getTaskQuestType={getTaskQuestType}
-                        compactHeader
                       />
                     </div>
                   </div>
@@ -4020,7 +4624,7 @@ export default function App() {
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0, transition: tabEnterTransition }}
             exit={{ opacity: 0, y: -6, transition: tabExitTransition }}
-            className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 pb-8 space-y-6"
+            className="max-w-[1360px] mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-8 space-y-4 sm:space-y-6"
           >
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
               <div>
@@ -4249,6 +4853,20 @@ export default function App() {
               onDeleteTask={handleDeleteTask}
               onOpenPlanner={() => setPlannerOpen(true)}
               getTaskQuestType={getTaskQuestType}
+              isPaired={isPaired}
+              partnerName={partnerName}
+              currentUid={user?.uid ?? null}
+              partnerUid={partnerUid}
+              quickQuestScope={quickQuestScope}
+              onChangeQuickQuestScope={setQuickQuestScope}
+              sharedQuestsForDate={sharedItems.filter(
+                (item) =>
+                  (item.kind === 'shared_quest' ||
+                    (item.kind === 'assigned_quest' && item.assigneeUid === user?.uid)) &&
+                  (!item.scheduledDate || item.scheduledDate === selectedDate)
+              )}
+              onCompleteSharedQuest={(item) => void handleCompleteSharedQuest(item)}
+              onDeleteSharedQuest={(itemId) => void handleDeleteSharedPartnerItem(itemId)}
             />
           </motion.section>
         )}
@@ -4269,6 +4887,14 @@ export default function App() {
               onClose={() => {}}
               todayKey={todayKey}
               rota={rota}
+              partnerRota={partnerRota}
+              partnerName={partnerName}
+              sharedQuests={sharedItems.filter(
+                (item) =>
+                  item.kind === 'shared_quest' ||
+                  (item.kind === 'assigned_quest' && item.assigneeUid === user?.uid)
+              )}
+              currentUid={user?.uid ?? null}
               tasks={tasks}
               initialFocusDateKey={selectedDate}
               onOpenDayQuests={openDayQuestsFromCalendar}
@@ -4284,26 +4910,29 @@ export default function App() {
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0, transition: tabEnterTransition }}
             exit={{ opacity: 0, y: -6, transition: tabExitTransition }}
-            className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 pb-8 space-y-5"
+            className="max-w-[1360px] mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-8 space-y-4 sm:space-y-5"
           >
-            <div>
-              <h1 className="font-display text-2xl font-bold text-slate-50 tracking-tight">
-                Habits
-              </h1>
-              <p className="text-sm text-slate-400 mt-0.5">
-                Manage recurring daily quests that auto-appear according to your schedule and shift rules.
-              </p>
-            </div>
             <RecurringHabitsModal
               open
               embedded
               onClose={() => {}}
               habits={habits}
+              tasks={tasks}
               goals={goals}
               rota={rota}
               selectedDate={selectedDate}
+              todayKey={todayKey}
               onSaveHabit={handleSaveHabit}
               onDeleteHabit={handleDeleteHabit}
+              onCompleteHabitToday={handleCompleteHabitToday}
+              isPaired={isPaired}
+              partnerName={partnerName}
+              currentUid={user?.uid ?? null}
+              partnerUid={partnerUid}
+              sharedHabits={sharedItems.filter((item) => item.kind === 'shared_habit')}
+              onCreateSharedHabit={handleCreateSharedHabit}
+              onCompleteSharedHabitToday={handleCompleteSharedHabitToday}
+              onDeleteSharedHabit={handleDeleteSharedPartnerItem}
             />
           </motion.section>
         )}
@@ -4315,7 +4944,7 @@ export default function App() {
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0, transition: tabEnterTransition }}
             exit={{ opacity: 0, y: -6, transition: tabExitTransition }}
-            className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 pb-8 space-y-6"
+            className="max-w-[1360px] mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-8 space-y-4 sm:space-y-6"
           >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
@@ -4336,6 +4965,18 @@ export default function App() {
                 <span>Create Goal</span>
               </motion.button>
             </div>
+
+            {isPaired && user && partnerUid && partnerName && (
+              <SharedGoalsSection
+                partnerName={partnerName}
+                currentUid={user.uid}
+                partnerUid={partnerUid}
+                sharedGoals={sharedItems.filter((item) => item.kind === 'shared_goal')}
+                onCreateSharedGoal={handleCreateSharedGoal}
+                onLogSharedGoalProgress={handleLogSharedGoalProgress}
+                onDeleteSharedGoal={handleDeleteSharedPartnerItem}
+              />
+            )}
 
             {goals.length === 0 ? (
               <div className="system-panel rounded-2xl p-10 text-center space-y-4">
@@ -4597,13 +5238,51 @@ export default function App() {
         )}
 
         {/* TAB 5: REWARD SHOP */}
+        {/* TAB: PARTNER HUB */}
+        {activeTab === 'partner' && (
+          <motion.section
+            key="tab-partner"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0, transition: tabEnterTransition }}
+            exit={{ opacity: 0, y: -6, transition: tabExitTransition }}
+            className="max-w-[1360px] mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-8"
+          >
+            <PartnerHubView
+              isCloudSignedIn={isCloudMode}
+              isAnonymousSession={isAnonymousSession}
+              onStartLocally={handleStartLocallyInApp}
+              onSignInWithGoogle={handleLoginGateGoogleSignIn}
+              onSignInWithEmail={handleSignInWithEmail}
+              onSignUpWithEmail={handleSignUpWithEmail}
+              onLinkWithEmail={handleLinkWithEmail}
+              onLinkWithGoogle={handleLinkWithGoogle}
+              currentUid={user?.uid ?? null}
+              partnership={partnership}
+              partnerUid={partnerUid}
+              partnerMember={partnerMember}
+              sharedItems={sharedItems}
+              activeInvite={activePartnerInvite}
+              onGenerateInvite={handleGeneratePartnerInvite}
+              onRevokeInvite={handleRevokePartnerInvite}
+              onClaimInvite={handleClaimPartnerInvite}
+              onEndPartnership={handleEndPartnership}
+              onAssignQuestToPartner={handleAssignQuestToPartner}
+              onDeleteSharedItem={handleDeleteSharedPartnerItem}
+              onSavePartnerPenaltyBank={handleSavePartnerPenaltyBank}
+              onSendLivePenaltyTask={handleSendLivePartnerPenaltyTask}
+              onClearLivePenaltyTask={handleClearLivePartnerPenaltyTask}
+              onNavigateTab={setActiveTab}
+            />
+          </motion.section>
+        )}
+
         {activeTab === 'rewards' && (
           <motion.div
             key="tab-rewards"
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0, transition: tabEnterTransition }}
             exit={{ opacity: 0, y: -6, transition: tabExitTransition }}
-            className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 pb-8 space-y-5"
+            className="max-w-[1360px] mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-8 space-y-4 sm:space-y-5"
           >
             <div>
               <h1 className="font-display text-2xl font-bold text-slate-50 tracking-tight">
@@ -4631,7 +5310,7 @@ export default function App() {
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0, transition: tabEnterTransition }}
             exit={{ opacity: 0, y: -6, transition: tabExitTransition }}
-            className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 pb-8 space-y-5"
+            className="max-w-[1360px] mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-8 space-y-4 sm:space-y-5"
           >
             <div>
               <h1 className="font-display text-2xl font-semibold text-slate-50 tracking-tight">
@@ -4673,8 +5352,14 @@ export default function App() {
               notificationPrefs={profile.notificationPrefs}
               pushSchedule={webPushSchedule}
               isCloudSignedIn={isCloudMode}
-              userEmail={user?.email}
+              isAnonymousSession={isAnonymousSession}
+              userEmail={authUserEmail}
               onSignIn={handleSignIn}
+              onStartLocally={handleStartLocallyInApp}
+              onSignInWithEmail={handleSignInWithEmail}
+              onSignUpWithEmail={handleSignUpWithEmail}
+              onLinkWithEmail={handleLinkWithEmail}
+              onLinkWithGoogle={handleLinkWithGoogle}
               onSignOut={handleSignOut}
               onUpdateSettings={handleUpdateSettings}
               onTriggerTestAlert={(t, d) => showToast(t, d, 'info')}
@@ -4713,6 +5398,14 @@ export default function App() {
         onClose={() => setShiftCalendarOpen(false)}
         todayKey={todayKey}
         rota={rota}
+        partnerRota={partnerRota}
+        partnerName={partnerName}
+        sharedQuests={sharedItems.filter(
+          (item) =>
+            item.kind === 'shared_quest' ||
+            (item.kind === 'assigned_quest' && item.assigneeUid === user?.uid)
+        )}
+        currentUid={user?.uid ?? null}
         tasks={tasks}
         initialFocusDateKey={selectedDate}
         onOpenDayQuests={openDayQuestsFromCalendar}
@@ -4723,11 +5416,22 @@ export default function App() {
         open={habitsModalOpen}
         onClose={() => setHabitsModalOpen(false)}
         habits={habits}
+        tasks={tasks}
         goals={goals}
         rota={rota}
         selectedDate={selectedDate}
+        todayKey={todayKey}
         onSaveHabit={handleSaveHabit}
         onDeleteHabit={handleDeleteHabit}
+        onCompleteHabitToday={handleCompleteHabitToday}
+        isPaired={isPaired}
+        partnerName={partnerName}
+        currentUid={user?.uid ?? null}
+        partnerUid={partnerUid}
+        sharedHabits={sharedItems.filter((item) => item.kind === 'shared_habit')}
+        onCreateSharedHabit={handleCreateSharedHabit}
+        onCompleteSharedHabitToday={handleCompleteSharedHabitToday}
+        onDeleteSharedHabit={handleDeleteSharedPartnerItem}
       />
 
       <RebalanceProposalModal
@@ -4783,7 +5487,10 @@ export default function App() {
         open={penaltyModalOpen}
         penalty={profile.penalty}
         currentXp={profile.totalXp}
-        partnerTaskBank={profile.partnerTaskBank ?? []}
+        partnerTaskBank={effectivePenaltyPartnerBank}
+        partnerName={partnerName}
+        livePartnerTask={livePartnerPenaltyTask}
+        isPartnerCuratedBank={isPaired && partnerCuratedPenaltyBank.length > 0}
         dimensionSecondsLeft={dimensionSecondsLeft}
         aiBusy={aiInFlight}
         aiQuotaReached={aiQuotaReached}

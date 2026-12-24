@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { DailyTask } from '../lib/systemEngine';
+import { SharedPartnerItem } from '../lib/partnerStore';
 import {
   cloneRotaSettings,
   computeDayAvailability,
@@ -46,12 +47,17 @@ const AUTO_POST_CALL_KEY = 'arise_auto_post_call_v1';
 
 type CalendarMode = 'view' | 'paint' | 'manage';
 type CalendarView = 'month' | 'week';
+type RotaFilter = 'shared' | 'yours' | 'partner';
 
 interface ShiftCalendarModalProps {
   open: boolean;
   onClose: () => void;
   todayKey: string;
   rota: ShiftRotaState;
+  partnerRota?: ShiftRotaState | null;
+  partnerName?: string | null;
+  sharedQuests?: SharedPartnerItem[];
+  currentUid?: string | null;
   tasks?: DailyTask[];
   initialFocusDateKey?: string;
   embedded?: boolean;
@@ -163,6 +169,10 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
   onClose,
   todayKey,
   rota,
+  partnerRota = null,
+  partnerName = null,
+  sharedQuests = [],
+  currentUid = null,
   tasks = [],
   initialFocusDateKey,
   embedded = false,
@@ -171,8 +181,11 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
   onSaveRota,
 }) => {
   const initialFocus = initialFocusDateKey || todayKey;
+  const isPaired = Boolean(partnerName);
+  const partnerInitial = (partnerName?.trim().charAt(0) || 'P').toUpperCase();
   const [mode, setMode] = useState<CalendarMode>('view');
   const [calendarView, setCalendarView] = useState<CalendarView>('month');
+  const [rotaFilter, setRotaFilter] = useState<RotaFilter>(() => (isPaired ? 'shared' : 'yours'));
   const [weekStartKey, setWeekStartKey] = useState<string>(() => getMondayOfWeek(initialFocus));
   const [viewYear, setViewYear] = useState<number>(() => {
     const [y] = initialFocus.split('-').map(Number);
@@ -241,6 +254,23 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
   }, [open, rota, initialFocusDateKey, todayKey]);
 
   useEffect(() => {
+    if (!isPaired) {
+      setRotaFilter('yours');
+    } else {
+      setRotaFilter((prev) => (prev === 'yours' ? 'shared' : prev));
+    }
+  }, [isPaired]);
+
+  const effectiveRotaFilter: RotaFilter = isPaired ? rotaFilter : 'yours';
+  const isPartnerOnlyView = effectiveRotaFilter === 'partner';
+
+  useEffect(() => {
+    if (isPartnerOnlyView && mode === 'paint') {
+      setMode('view');
+    }
+  }, [isPartnerOnlyView, mode]);
+
+  useEffect(() => {
     if (!open) return;
     const stopDrag = () => {
       isDraggingRef.current = false;
@@ -301,12 +331,43 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
     [draftEntries, draftSettings]
   );
 
+  const effectivePartnerRota: ShiftRotaState = useMemo(
+    () =>
+      partnerRota ?? {
+        entries: {},
+        settings: DEFAULT_ROTA_SETTINGS,
+      },
+    [partnerRota]
+  );
+
   const allShifts = useMemo(() => getAllShiftDefs(draftSettings), [draftSettings]);
+  const summaryRota = isPartnerOnlyView ? effectivePartnerRota : draftRota;
+  const summarySettings = summaryRota.settings;
+  const summaryAllShifts = useMemo(() => getAllShiftDefs(summarySettings), [summarySettings]);
 
   const selectedDayInfo = useMemo(
     () => computeDayAvailability({ dateKey: selectedDayKey, rota: draftRota }),
     [selectedDayKey, draftRota]
   );
+
+  const selectedPartnerDayInfo = useMemo(
+    () =>
+      isPaired
+        ? computeDayAvailability({ dateKey: selectedDayKey, rota: effectivePartnerRota })
+        : null,
+    [isPaired, selectedDayKey, effectivePartnerRota]
+  );
+
+  const sharedQuestsByDate = useMemo(() => {
+    const map = new Map<string, SharedPartnerItem[]>();
+    for (const q of sharedQuests) {
+      if (!q.scheduledDate) continue;
+      const arr = map.get(q.scheduledDate);
+      if (arr) arr.push(q);
+      else map.set(q.scheduledDate, [q]);
+    }
+    return map;
+  }, [sharedQuests]);
 
   // Index tasks by dateKey for fast cell rendering
   const tasksByDate = useMemo(() => {
@@ -357,8 +418,8 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
     let offDays = 0;
     for (const cell of monthCells) {
       if (!cell.inMonth) continue;
-      const shift = getShiftForDate(draftRota, cell.dateKey);
-      const def = resolveShiftDef(draftSettings, shift);
+      const shift = getShiftForDate(summaryRota, cell.dateKey);
+      const def = resolveShiftDef(summarySettings, shift);
       if (shift === 'unknown') {
         blank += 1;
       } else {
@@ -366,11 +427,11 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
       }
       if (def.isConfirmedOff) offDays += 1;
       totalShiftMinutes += getShiftDurationMinutes(def);
-      const av = computeDayAvailability({ dateKey: cell.dateKey, rota: draftRota });
+      const av = computeDayAvailability({ dateKey: cell.dateKey, rota: summaryRota });
       totalFreeMinutes += av.availableMinutes;
     }
     return { counts, blank, totalShiftMinutes, totalFreeMinutes, offDays };
-  }, [monthCells, draftRota, draftSettings]);
+  }, [monthCells, summaryRota, summarySettings]);
 
   const toggleAutoPostCall = () => {
     setAutoPostCall((prev) => {
@@ -763,23 +824,25 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
             </div>
           )}
 
-          <TactileButton
-            onClick={() => {
-              setMode((prev) => (prev === 'manage' ? 'view' : 'manage'));
-              setDrawerOpen(false);
-            }}
-            aria-pressed={mode === 'manage'}
-            title="Manage shifts, colors, icons & sleep"
-            className={cn(
-              'h-9 px-2.5 sm:px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer',
-              mode === 'manage'
-                ? 'border-violet-400/75 bg-violet-500/20 text-violet-100 shadow-[0_0_16px_-4px_rgba(168,85,247,0.6)]'
-                : 'border-slate-800/90 bg-slate-900/75 text-slate-300 hover:border-violet-400/45 hover:text-violet-100'
-            )}
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Shifts</span>
-          </TactileButton>
+          {!isPartnerOnlyView && (
+            <TactileButton
+              onClick={() => {
+                setMode((prev) => (prev === 'manage' ? 'view' : 'manage'));
+                setDrawerOpen(false);
+              }}
+              aria-pressed={mode === 'manage'}
+              title="Manage shifts, colors, icons & sleep"
+              className={cn(
+                'h-9 px-2.5 sm:px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer',
+                mode === 'manage'
+                  ? 'border-violet-400/75 bg-violet-500/20 text-violet-100 shadow-[0_0_16px_-4px_rgba(168,85,247,0.6)]'
+                  : 'border-slate-800/90 bg-slate-900/75 text-slate-300 hover:border-violet-400/45 hover:text-violet-100'
+              )}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Shifts</span>
+            </TactileButton>
+          )}
 
           {!embedded && (
             <IconActionButton
@@ -793,6 +856,70 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
           )}
         </div>
       </header>
+
+      {/* Paired Shared | Yours | Partner Filter Bar */}
+      {isPaired && mode !== 'manage' && (
+        <div className="px-3 sm:px-5 py-1.5 border-b border-slate-800/75 bg-[#050914]/95 flex items-center justify-between gap-2 shrink-0 select-none">
+          <div
+            role="tablist"
+            aria-label="Rota owner filter"
+            className="inline-flex items-center rounded-xl border border-slate-800/90 bg-slate-950/85 p-0.5"
+          >
+            {(
+              [
+                { id: 'shared', label: 'Shared' },
+                { id: 'yours', label: 'Yours' },
+                { id: 'partner', label: partnerName || 'Partner' },
+              ] as const
+            ).map((opt) => {
+              const active = effectiveRotaFilter === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setRotaFilter(opt.id)}
+                  className={cn(
+                    'relative h-7 px-2.5 sm:px-3 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap max-w-[110px] truncate',
+                    active
+                      ? opt.id === 'partner'
+                        ? 'text-violet-100 bg-violet-500/22 border border-violet-400/45'
+                        : 'text-sky-100 bg-sky-500/20 border border-sky-400/40'
+                      : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                  )}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-3 text-[11px] font-mono text-slate-400 min-w-0 truncate">
+            {effectiveRotaFilter === 'shared' ? (
+              <>
+                <span className="inline-flex items-center gap-1.5 shrink-0">
+                  <span className="w-2 h-2 rounded-full bg-sky-400" />
+                  <span className="text-slate-300">You</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                  <span className="w-2 h-2 rounded-full bg-violet-400 shrink-0" />
+                  <span className="text-violet-200 truncate">{partnerName}</span>
+                </span>
+                {mode === 'paint' && (
+                  <span className="hidden md:inline text-sky-300">· Painting your rota</span>
+                )}
+              </>
+            ) : effectiveRotaFilter === 'partner' ? (
+              <span className="text-violet-300 truncate">
+                Viewing {partnerName}&apos;s rota · read-only
+              </span>
+            ) : (
+              <span className="text-slate-400 hidden sm:inline">Your rota only</span>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Main Content Area */}
       <AnimatePresence mode="wait" initial={false}>
@@ -882,17 +1009,30 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
                     )}
                   >
                     {weekCells.map((cell) => {
-                      const shift = getShiftForDate(draftRota, cell.dateKey);
-                      const def = resolveShiftDef(draftSettings, shift);
-                      const accent = getShiftAccentStyles(def.color);
+                      const ownShift = getShiftForDate(draftRota, cell.dateKey);
+                      const ownDef = resolveShiftDef(draftSettings, ownShift);
+                      const ownAccent = getShiftAccentStyles(ownDef.color);
+                      const pShift = isPaired
+                        ? getShiftForDate(effectivePartnerRota, cell.dateKey)
+                        : 'unknown';
+                      const pDef = resolveShiftDef(effectivePartnerRota.settings, pShift);
+                      const pAccent = getShiftAccentStyles(pDef.color);
+
+                      const shift = isPartnerOnlyView ? pShift : ownShift;
+                      const def = isPartnerOnlyView ? pDef : ownDef;
+                      const accent = isPartnerOnlyView ? pAccent : ownAccent;
                       const isToday = cell.dateKey === todayKey;
                       const isSelected = cell.dateKey === selectedDayKey && drawerOpen;
-                      const av = computeDayAvailability({ dateKey: cell.dateKey, rota: draftRota });
+                      const av = computeDayAvailability({
+                        dateKey: cell.dateKey,
+                        rota: isPartnerOnlyView ? effectivePartnerRota : draftRota,
+                      });
                       const crosses =
                         !def.isUnknown &&
                         shiftCrossesMidnight(def.start, def.end, shift, def.hasShiftBlock);
                       const dayTasks = tasksByDate.get(cell.dateKey) ?? [];
                       const hasIcon = Boolean(!def.isUnknown && def.icon && def.icon !== 'none');
+                      const pHasIcon = Boolean(!pDef.isUnknown && pDef.icon && pDef.icon !== 'none');
 
                       return (
                         <div
@@ -961,13 +1101,74 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
                             </span>
                           </div>
 
-                          {/* Shift Pill */}
-                          {!def.isUnknown ? (
+                          {/* Shift Strip(s) */}
+                          {effectiveRotaFilter === 'shared' ? (
+                            <div className="space-y-1.5">
+                              {/* You row */}
+                              <div className="space-y-0.5">
+                                <span className="block text-[9px] font-mono uppercase tracking-wider text-sky-300/90">
+                                  You
+                                </span>
+                                {!ownDef.isUnknown ? (
+                                  <div
+                                    className={cn(
+                                      'w-full rounded-md flex items-center gap-1.5 min-w-0 overflow-hidden',
+                                      !ownDef.isUnknown && ownDef.icon && ownDef.icon !== 'none'
+                                        ? 'pl-1 pr-2 py-1'
+                                        : 'px-2 py-1'
+                                    )}
+                                    style={ownAccent.pillStyle}
+                                  >
+                                    {ownDef.icon && ownDef.icon !== 'none' && (
+                                      <span
+                                        className="w-4 h-4 rounded-[3px] flex items-center justify-center shrink-0"
+                                        style={ownAccent.pillIconStyle}
+                                      >
+                                        <ShiftIcon iconId={ownDef.icon} className="w-3 h-3" strokeWidth={2.4} />
+                                      </span>
+                                    )}
+                                    <span className="text-xs font-bold truncate">{ownDef.label}</span>
+                                  </div>
+                                ) : (
+                                  <div className="text-[11px] font-mono text-slate-600 px-0.5">—</div>
+                                )}
+                              </div>
+
+                              {/* Partner row */}
+                              <div className="space-y-0.5">
+                                <span className="block text-[9px] font-mono uppercase tracking-wider text-violet-300/90 truncate">
+                                  {partnerName}
+                                </span>
+                                {!pDef.isUnknown ? (
+                                  <div
+                                    className={cn(
+                                      'w-full rounded-md flex items-center gap-1.5 min-w-0 overflow-hidden ring-1 ring-violet-400/35',
+                                      pHasIcon ? 'pl-1 pr-2 py-1' : 'px-2 py-1'
+                                    )}
+                                    style={pAccent.pillStyle}
+                                  >
+                                    {pHasIcon && (
+                                      <span
+                                        className="w-4 h-4 rounded-[3px] flex items-center justify-center shrink-0"
+                                        style={pAccent.pillIconStyle}
+                                      >
+                                        <ShiftIcon iconId={pDef.icon} className="w-3 h-3" strokeWidth={2.4} />
+                                      </span>
+                                    )}
+                                    <span className="text-xs font-bold truncate">{pDef.label}</span>
+                                  </div>
+                                ) : (
+                                  <div className="text-[11px] font-mono text-slate-600 px-0.5">—</div>
+                                )}
+                              </div>
+                            </div>
+                          ) : !def.isUnknown ? (
                             <div className="space-y-1">
                               <div
                                 className={cn(
                                   'w-full rounded-md flex items-center gap-1.5 min-w-0 overflow-hidden',
-                                  hasIcon ? 'pl-1 pr-2 py-1' : 'px-2 py-1'
+                                  hasIcon ? 'pl-1 pr-2 py-1' : 'px-2 py-1',
+                                  isPartnerOnlyView && 'ring-1 ring-violet-400/35'
                                 )}
                                 style={accent.pillStyle}
                               >
@@ -1053,9 +1254,18 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
                   }}
                 >
                   {monthCells.map((cell) => {
-                    const shift = getShiftForDate(draftRota, cell.dateKey);
-                    const def = resolveShiftDef(draftSettings, shift);
-                    const accent = getShiftAccentStyles(def.color);
+                    const ownShift = getShiftForDate(draftRota, cell.dateKey);
+                    const ownDef = resolveShiftDef(draftSettings, ownShift);
+                    const ownAccent = getShiftAccentStyles(ownDef.color);
+                    const pShift = isPaired
+                      ? getShiftForDate(effectivePartnerRota, cell.dateKey)
+                      : 'unknown';
+                    const pDef = resolveShiftDef(effectivePartnerRota.settings, pShift);
+                    const pAccent = getShiftAccentStyles(pDef.color);
+
+                    const shift = isPartnerOnlyView ? pShift : ownShift;
+                    const def = isPartnerOnlyView ? pDef : ownDef;
+                    const accent = isPartnerOnlyView ? pAccent : ownAccent;
                     const isToday = cell.dateKey === todayKey;
                     const isSelected = cell.dateKey === selectedDayKey && drawerOpen;
                     const crosses =
@@ -1120,42 +1330,76 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
                                 : cell.dayNum}
                           </span>
 
-                          {crosses && (
+                          {crosses && effectiveRotaFilter !== 'shared' && (
                             <span className="hidden md:inline text-[9px] font-mono font-semibold text-violet-200/90 bg-violet-500/20 px-1 rounded leading-tight">
                               +1d
                             </span>
                           )}
                         </div>
 
-                        {/* Shift Pill (Solid high-contrast color strip + optional icon chip) */}
-                        {!def.isUnknown && (
-                          <div
-                            className={cn(
-                              'w-full rounded-[5px] sm:rounded-md flex items-center gap-1 min-w-0 overflow-hidden',
-                              hasIcon ? 'pl-0.5 pr-1 py-0.5 sm:pl-1 sm:pr-1.5' : 'px-1.5 py-0.5',
-                              'transition-transform group-hover:brightness-105'
-                            )}
-                            style={accent.pillStyle}
-                          >
-                            {hasIcon && (
-                              <span
-                                className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-[3px] flex items-center justify-center shrink-0"
-                                style={accent.pillIconStyle}
+                        {/* Shift Strip(s) */}
+                        {effectiveRotaFilter === 'shared' ? (
+                          <div className="w-full flex flex-col gap-0.5 sm:gap-1 min-w-0">
+                            {!ownDef.isUnknown && (
+                              <div
+                                className="w-full rounded-[4px] sm:rounded-[5px] flex items-center gap-1 px-1 sm:px-1.5 py-[1.5px] sm:py-0.5 min-w-0 overflow-hidden"
+                                style={ownAccent.pillStyle}
                               >
-                                <ShiftIcon iconId={def.icon} className="w-2.5 h-2.5 sm:w-3 sm:h-3" strokeWidth={2.5} />
+                                <span className="text-[8px] sm:text-[9px] font-mono font-bold uppercase opacity-80 shrink-0">
+                                  Y
+                                </span>
+                                <span className="text-[9px] sm:text-[10px] lg:text-[11px] font-bold leading-tight truncate">
+                                  {ownDef.shortLabel}
+                                </span>
+                              </div>
+                            )}
+                            {!pDef.isUnknown && (
+                              <div
+                                className="w-full rounded-[4px] sm:rounded-[5px] flex items-center gap-1 px-1 sm:px-1.5 py-[1.5px] sm:py-0.5 min-w-0 overflow-hidden ring-1 ring-inset ring-violet-300/40"
+                                style={pAccent.pillStyle}
+                              >
+                                <span className="text-[8px] sm:text-[9px] font-mono font-bold uppercase opacity-85 shrink-0">
+                                  {partnerInitial}
+                                </span>
+                                <span className="text-[9px] sm:text-[10px] lg:text-[11px] font-bold leading-tight truncate">
+                                  {pDef.shortLabel}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <>
+                            {!def.isUnknown && (
+                              <div
+                                className={cn(
+                                  'w-full rounded-[5px] sm:rounded-md flex items-center gap-1 min-w-0 overflow-hidden',
+                                  hasIcon ? 'pl-0.5 pr-1 py-0.5 sm:pl-1 sm:pr-1.5' : 'px-1.5 py-0.5',
+                                  'transition-transform group-hover:brightness-105',
+                                  isPartnerOnlyView && 'ring-1 ring-inset ring-violet-300/40'
+                                )}
+                                style={accent.pillStyle}
+                              >
+                                {hasIcon && (
+                                  <span
+                                    className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-[3px] flex items-center justify-center shrink-0"
+                                    style={accent.pillIconStyle}
+                                  >
+                                    <ShiftIcon iconId={def.icon} className="w-2.5 h-2.5 sm:w-3 sm:h-3" strokeWidth={2.5} />
+                                  </span>
+                                )}
+                                <span className="text-[10px] sm:text-[11px] lg:text-xs font-bold leading-tight truncate">
+                                  {def.shortLabel}
+                                </span>
+                              </div>
+                            )}
+
+                            {/* Desktop subtle shift hours */}
+                            {!def.isUnknown && def.hasShiftBlock && (
+                              <span className="hidden lg:block text-[10px] font-mono tabular-nums text-slate-400/90 mt-1 px-0.5 truncate">
+                                {def.start}–{def.end}
                               </span>
                             )}
-                            <span className="text-[10px] sm:text-[11px] lg:text-xs font-bold leading-tight truncate">
-                              {def.shortLabel}
-                            </span>
-                          </div>
-                        )}
-
-                        {/* Desktop subtle shift hours */}
-                        {!def.isUnknown && def.hasShiftBlock && (
-                          <span className="hidden lg:block text-[10px] font-mono tabular-nums text-slate-400/90 mt-1 px-0.5 truncate">
-                            {def.start}–{def.end}
-                          </span>
+                          </>
                         )}
 
                         {/* Quest Bars (Desktop/Tablet) / Compact Indicator (Mobile) */}
@@ -1234,7 +1478,7 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
                 <span className="text-violet-300/80">free</span>
               </span>
               <span className="h-4 w-px bg-slate-800 shrink-0 mx-0.5" aria-hidden="true" />
-              {allShifts.map((s) => {
+              {summaryAllShifts.map((s) => {
                 const count = monthSummary.counts.get(s.id) ?? 0;
                 if (count === 0) return null;
                 const sAccent = getShiftAccentStyles(s.color);
@@ -1331,8 +1575,8 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Floating Round Paint Button & Smooth Sliding Shift Dock */}
-      {mode !== 'manage' && (
+      {/* Floating Round Paint Button & Smooth Sliding Shift Dock (hidden in read-only Partner filter) */}
+      {mode !== 'manage' && !isPartnerOnlyView && (
         <div
           className={cn(
             'z-40 flex flex-col items-end gap-2 pointer-events-none transition-opacity duration-150',
@@ -1514,6 +1758,12 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
         availability={selectedDayInfo}
         settings={draftSettings}
         tasks={tasks}
+        partnerName={partnerName}
+        partnerAvailability={selectedPartnerDayInfo}
+        partnerSettings={isPaired ? effectivePartnerRota.settings : null}
+        readOnlyPartnerView={isPartnerOnlyView}
+        sharedDayQuests={sharedQuestsByDate.get(selectedDayKey) ?? []}
+        currentUid={currentUid}
         onClose={() => setDrawerOpen(false)}
         onQuickAssignShift={handleQuickAssignShift}
         onOpenDayQuests={

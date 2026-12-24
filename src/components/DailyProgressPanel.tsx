@@ -54,10 +54,10 @@ export const DailyProgressPanel: React.FC<DailyProgressPanelProps> = ({
   return (
     <aside
       aria-label="Daily Progress"
-      className="command-card rounded-2xl p-6 h-fit divide-y divide-slate-800/75"
+      className="command-card rounded-2xl p-4 sm:p-6 h-fit divide-y divide-slate-800/75"
     >
       {/* Header + Progress Ring & Counts */}
-      <div className="pb-5 space-y-5">
+      <div className="pb-4 sm:pb-5 space-y-4 sm:space-y-5">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-display text-base font-semibold text-slate-100">
             Daily progress

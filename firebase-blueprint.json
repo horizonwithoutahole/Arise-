@@ -30,6 +30,7 @@
         "dailyHistory": { "type": "object" },
         "attributes": { "type": "object", "description": "Auto-leveling STR, AGI, VIT, INT, PER stats with flat 100 XP per level." },
         "recentStatGains": { "type": "array", "description": "Capped list of up to 12 recent attribute XP gains." },
+        "claimedBossWeeks": { "type": "array", "description": "Capped list of up to 20 claimed weekly raid boss Monday date keys (YYYY-MM-DD)." },
         "notificationPrefs": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -271,6 +272,7 @@
         "scheduleMode": { "type": "string", "enum": ["daily", "weekdays", "custom"] },
         "customDays": { "type": "array" },
         "shiftPolicy": { "type": "string", "enum": ["always", "skip_call_24h", "light_on_post_call"] },
+        "timeOfDay": { "type": "string", "enum": ["morning", "afternoon", "evening", "anytime"] },
         "paused": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -289,6 +291,85 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PartnerInvite": {
+      "title": "PartnerInvite",
+      "description": "Single-use 6-character pairing invite code valid for 24 hours.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 6, "maxLength": 6, "pattern": "^[A-HJ-NP-Z2-9]{6}$" },
+        "creatorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "creatorRank": { "type": "string", "enum": ["E", "D", "C", "B", "A", "S", "SS"] },
+        "creatorLevel": { "type": "number" },
+        "creatorAvatarId": { "type": "string", "enum": ["shadow_monarch", "blood_knight", "light_hunter", "dai_hero", "vladilena_milize"] },
+        "creatorStreak": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "claimed", "revoked"] },
+        "claimedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partnershipId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "expiresAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "creatorUid", "creatorName", "creatorRank", "creatorLevel", "status", "expiresAt", "createdAt", "updatedAt"]
+    },
+    "Partnership": {
+      "title": "Partnership",
+      "description": "Active or ended two-user link storing member status snapshots, partner-curated Penalty Task Banks, and live Penalty Dimension trial tasks.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUids": { "type": "array", "description": "Exactly two distinct user UIDs." },
+        "status": { "type": "string", "enum": ["active", "ended"] },
+        "members": { "type": "object", "description": "Per-member status snapshot keyed by UID." },
+        "penaltyBankFor": { "type": "object", "description": "Partner-curated Penalty Task Banks keyed by target UID (max 30 strings x 100 chars)." },
+        "livePenaltyTaskFor": { "type": "object", "description": "Live Penalty Dimension task dispatched by partner keyed by target UID." },
+        "inviteCode": { "type": "string", "minLength": 6, "maxLength": 6, "pattern": "^[A-HJ-NP-Z2-9]{6}$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "memberUids", "status", "members", "penaltyBankFor", "livePenaltyTaskFor", "createdAt", "updatedAt"]
+    },
+    "SharedPartnerItem": {
+      "title": "SharedPartnerItem",
+      "description": "Shared quest, partner-assigned quest, shared goal, or shared recurring habit with independent per-partner progress.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partnershipId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUids": { "type": "array" },
+        "kind": { "type": "string", "enum": ["shared_quest", "assigned_quest", "shared_goal", "shared_habit"] },
+        "createdByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assigneeUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "difficulty": { "type": "string", "enum": ["E", "D", "C", "B", "A", "S"] },
+        "primaryStat": { "type": "string", "enum": ["STR", "AGI", "VIT", "INT", "PER"] },
+        "scheduledDate": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "category": { "type": "string", "enum": ["Fitness", "Career", "Skill", "Mindset", "Finance", "Creative"] },
+        "targetDays": { "type": "number" },
+        "targetUnits": { "type": "number" },
+        "unitLabel": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "scheduleMode": { "type": "string", "enum": ["daily", "weekdays", "custom"] },
+        "customDays": { "type": "array" },
+        "timeOfDay": { "type": "string", "enum": ["morning", "afternoon", "evening", "anytime"] },
+        "memberProgress": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "partnershipId", "memberUids", "kind", "createdByUid", "title", "difficulty", "memberProgress", "createdAt", "updatedAt"]
+    },
+    "PartnerRotaSnapshot": {
+      "title": "PartnerRotaSnapshot",
+      "description": "Owner-published mirror of shift rota entries and settings shared read-only with paired partner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entries": { "type": "object" },
+        "settings": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "entries", "settings", "updatedAt"]
     }
   },
   "firestore": {
@@ -323,6 +404,22 @@
     "/hunterCards/{cardId}": {
       "schema": { "$ref": "#/entities/HunterCard" },
       "description": "Zero-PII public shareable status card snapshots indexed by cardId."
+    },
+    "/partnerInvites/{code}": {
+      "schema": { "$ref": "#/entities/PartnerInvite" },
+      "description": "Single-use 6-character pairing codes for linking two accounts."
+    },
+    "/partnerships/{partnershipId}": {
+      "schema": { "$ref": "#/entities/Partnership" },
+      "description": "Two-user partnership root document holding member snapshots and partner penalty controls."
+    },
+    "/partnerships/{partnershipId}/sharedItems/{itemId}": {
+      "schema": { "$ref": "#/entities/SharedPartnerItem" },
+      "description": "Shared quests, partner-assigned quests, shared goals, and shared habits."
+    },
+    "/partnerships/{partnershipId}/rotaSnapshots/{snapshotUid}": {
+      "schema": { "$ref": "#/entities/PartnerRotaSnapshot" },
+      "description": "Owner-written, partner-readable shift rota mirror for the Shared Calendar."
     }
   }
 }

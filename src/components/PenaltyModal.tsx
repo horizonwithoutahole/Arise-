@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { PENALTY_DIMENSION_TASKS, PenaltyState } from '../lib/systemEngine';
+import { LivePenaltyTaskPayload } from '../lib/partnerStore';
 import { BriefingResultPayload, PenaltyTaskResultPayload } from '../lib/aiClient';
 import { AnimatedModalShell, IconActionButton } from './MotionPrimitives';
 
@@ -24,6 +25,9 @@ interface PenaltyModalProps {
   penalty: PenaltyState | null;
   currentXp: number;
   partnerTaskBank: string[];
+  partnerName?: string | null;
+  livePartnerTask?: LivePenaltyTaskPayload | null;
+  isPartnerCuratedBank?: boolean;
   dimensionSecondsLeft: number;
   aiBusy: boolean;
   aiQuotaReached: boolean;
@@ -54,6 +58,9 @@ export const PenaltyModal: React.FC<PenaltyModalProps> = ({
   penalty,
   currentXp,
   partnerTaskBank,
+  partnerName = null,
+  livePartnerTask = null,
+  isPartnerCuratedBank = false,
   dimensionSecondsLeft,
   aiBusy,
   aiQuotaReached,
@@ -78,12 +85,14 @@ export const PenaltyModal: React.FC<PenaltyModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    if (penalty?.dimensionSystemTask) {
+    if (livePartnerTask) {
+      setSelectedOption('partner');
+    } else if (penalty?.dimensionSystemTask) {
       setSelectedOption('system');
     } else if (penalty?.dimensionPartnerTask) {
       setSelectedOption('partner');
     }
-  }, [open, penalty?.dimensionSystemTask, penalty?.dimensionPartnerTask]);
+  }, [open, livePartnerTask, penalty?.dimensionSystemTask, penalty?.dimensionPartnerTask]);
 
   const isChoiceMode = penalty?.mode === 'choice';
   const isDimensionMode = penalty?.mode === 'dimension';
@@ -365,7 +374,7 @@ export const PenaltyModal: React.FC<PenaltyModalProps> = ({
               <button
                 type="button"
                 onClick={() => void handleSelectPartnerTab()}
-                className={`min-h-[44px] px-2 sm:px-3 py-2 rounded-xl border text-[11px] sm:text-xs font-semibold transition-all flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer ${
+                className={`relative min-h-[44px] px-2 sm:px-3 py-2 rounded-xl border text-[11px] sm:text-xs font-semibold transition-all flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer ${
                   selectedOption === 'partner'
                     ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200 shadow-[0_0_16px_-6px_rgba(52,211,153,0.45)]'
                     : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:text-slate-200'
@@ -373,6 +382,12 @@ export const PenaltyModal: React.FC<PenaltyModalProps> = ({
               >
                 <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                 <span className="truncate">3. Partner</span>
+                {livePartnerTask && (
+                  <span
+                    className="w-2 h-2 rounded-full bg-rose-400 animate-pulse shrink-0"
+                    aria-label="Live partner task waiting"
+                  />
+                )}
               </button>
             </div>
 
@@ -485,14 +500,40 @@ export const PenaltyModal: React.FC<PenaltyModalProps> = ({
             {/* Option 3: Partner Task (No AI call) */}
             {selectedOption === 'partner' && (
               <div className="rounded-2xl border border-emerald-500/35 bg-slate-950/75 p-5 space-y-4">
+                {livePartnerTask && (
+                  <div className="rounded-xl border border-rose-400/45 bg-rose-950/35 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1 min-w-0">
+                      <span className="inline-block text-[11px] font-mono uppercase tracking-wider text-rose-300">
+                        Live Task from {partnerName ?? 'Partner'}
+                      </span>
+                      <p className="text-sm sm:text-base font-semibold text-slate-50 break-words">
+                        {livePartnerTask.task}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={submittingAction}
+                      onClick={() => void handleCompleteWithGuard(livePartnerTask.task)}
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 transition-colors"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Partner Verified</span>
+                    </button>
+                  </div>
+                )}
+
                 <div className="space-y-1">
                   <h3 className="text-sm sm:text-base font-semibold text-slate-100">
                     Partner-Assigned Task (No AI)
                   </h3>
                   <p className="text-xs text-slate-400">
                     {partnerTaskBank.length > 0
-                      ? `Drawn randomly from your Profile Partner Task Bank (${partnerTaskBank.length} saved).`
-                      : 'Your Partner Task Bank is empty. Enter the task assigned by your partner below.'}
+                      ? isPartnerCuratedBank && partnerName
+                        ? `Drawn from the Penalty Task Bank curated by ${partnerName} (${partnerTaskBank.length} saved).`
+                        : `Drawn randomly from your Profile Partner Task Bank (${partnerTaskBank.length} saved).`
+                      : partnerName
+                        ? `${partnerName} hasn't added tasks to your Partner Penalty Bank yet. Enter the task they assigned below.`
+                        : 'Your Partner Task Bank is empty. Enter the task assigned by your partner below.'}
                   </p>
                 </div>
 

@@ -336,6 +336,7 @@ export interface HunterProfile {
   dailyHistory: Record<string, DailyHistoryEntry>;
   attributes?: HunterAttributes;
   recentStatGains?: RecentStatGain[];
+  claimedBossWeeks?: string[];
 }
 
 export const DIFFICULTY_TABLE: Record<TaskDifficulty, DifficultyConfig> = {
@@ -1223,7 +1224,7 @@ export function sanitizeRecentStatGains(items: unknown): RecentStatGain[] {
       id: typeof e.id === 'string' && e.id.length > 0 ? e.id.slice(0, 80) : `sg_${idx}_${Date.now()}`,
       taskTitle: e.taskTitle.trim().slice(0, 120) || 'Quest',
       stat: e.stat,
-      xp: Math.max(0, Math.min(1000, Math.round(e.xp))),
+      xp: Math.max(0, Math.min(1000, Math.round(Number(e.xp) || 0))),
       leveledUp: Boolean(e.leveledUp),
       newLevel: Math.max(1, Math.min(999, Math.round(Number(e.newLevel) || 1))),
       timestamp: typeof e.timestamp === 'string' && e.timestamp.length > 0 ? e.timestamp.slice(0, 40) : new Date().toISOString(),

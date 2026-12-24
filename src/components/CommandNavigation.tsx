@@ -13,6 +13,7 @@ import {
   Shield,
   ShoppingBag,
   Target,
+  Users,
   X,
 } from 'lucide-react';
 import ariseCrestImg from '../assets/images/arise_crest.png';
@@ -26,6 +27,7 @@ export type CommandTab =
   | 'calendar'
   | 'habits'
   | 'goals'
+  | 'partner'
   | 'rewards'
   | 'profile';
 
@@ -42,12 +44,13 @@ export const SIDEBAR_NAV_ITEMS: NavItemConfig[] = [
   { id: 'calendar', label: 'Calendar', description: 'Monthly shifts & schedule', Icon: CalendarDays },
   { id: 'habits', label: 'Habits', description: 'Recurring daily routines', Icon: Repeat },
   { id: 'goals', label: 'Goals', description: 'Long-term plans & units', Icon: Target },
+  { id: 'partner', label: 'Partner', description: 'Shared quests, rota & penalties', Icon: Users },
   { id: 'rewards', label: 'Rewards', description: 'Point shop & shields', Icon: ShoppingBag },
   { id: 'profile', label: 'Profile', description: 'Badges, sync & settings', Icon: Award },
 ];
 
 const MOBILE_PRIMARY_IDS: CommandTab[] = ['hunter', 'quests', 'calendar', 'habits'];
-const MOBILE_MORE_IDS: CommandTab[] = ['goals', 'rewards', 'profile'];
+const MOBILE_MORE_IDS: CommandTab[] = ['partner', 'goals', 'rewards', 'profile'];
 
 export const SIDEBAR_SPRING = { type: 'spring' as const, stiffness: 360, damping: 36, mass: 0.9 };
 
@@ -61,6 +64,7 @@ interface CommandNavigationProps {
   activeHabitsCount: number;
   pendingTodayCount: number;
   hasPenaltyAlert: boolean;
+  partnerInPenalty?: boolean;
   autoCollapse?: boolean;
   onToggleAutoCollapse?: () => void;
   onExpandedChange?: (expanded: boolean) => void;
@@ -93,6 +97,7 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
   activeHabitsCount,
   pendingTodayCount,
   hasPenaltyAlert,
+  partnerInPenalty = false,
   autoCollapse = false,
   onToggleAutoCollapse,
   onExpandedChange,
@@ -233,15 +238,21 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
                 </span>
 
                 {/* Collapsed corner indicator dot */}
-                {!isExpanded && (showCount !== null || (id === 'hunter' && hasPenaltyAlert)) && (
-                  <span
-                    className={cn(
-                      'absolute top-2 right-2.5 z-10 w-1.5 h-1.5 rounded-full',
-                      id === 'hunter' && hasPenaltyAlert ? 'bg-rose-400' : 'bg-sky-400'
-                    )}
-                    aria-hidden="true"
-                  />
-                )}
+                {!isExpanded &&
+                  (showCount !== null ||
+                    (id === 'hunter' && hasPenaltyAlert) ||
+                    (id === 'partner' && partnerInPenalty)) && (
+                    <span
+                      className={cn(
+                        'absolute top-2 right-2.5 z-10 w-1.5 h-1.5 rounded-full',
+                        (id === 'hunter' && hasPenaltyAlert) ||
+                          (id === 'partner' && partnerInPenalty)
+                          ? 'bg-rose-400 animate-pulse'
+                          : 'bg-sky-400'
+                      )}
+                      aria-hidden="true"
+                    />
+                  )}
 
                 {isExpanded && showCount !== null ? (
                   <span
@@ -252,10 +263,12 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
                   >
                     {showCount}
                   </span>
-                ) : isExpanded && id === 'hunter' && hasPenaltyAlert ? (
+                ) : isExpanded &&
+                  ((id === 'hunter' && hasPenaltyAlert) ||
+                    (id === 'partner' && partnerInPenalty)) ? (
                   <span
-                    className="relative z-10 w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0"
-                    aria-label="Penalty alert"
+                    className="relative z-10 w-2 h-2 rounded-full bg-rose-400 animate-pulse shrink-0"
+                    aria-label={id === 'partner' ? 'Partner in penalty' : 'Penalty alert'}
                   />
                 ) : null}
               </motion.button>
@@ -439,8 +452,15 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
             <motion.span
               animate={{ rotate: moreOpen ? 90 : 0 }}
               transition={snappySpring}
+              className="relative"
             >
               <MoreHorizontal className="w-5 h-5" />
+              {partnerInPenalty && (
+                <span
+                  className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-rose-400 animate-pulse"
+                  aria-label="Partner in penalty"
+                />
+              )}
             </motion.span>
             <span className="text-[10px] font-medium tracking-tight">More</span>
           </motion.button>
@@ -518,9 +538,16 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
                           <Icon className="w-4.5 h-4.5" />
                         </span>
                         <span className="min-w-0">
-                          <span className="block text-sm font-semibold">{label}</span>
+                          <span className="flex items-center gap-2 text-sm font-semibold">
+                            <span>{label}</span>
+                            {id === 'partner' && partnerInPenalty && (
+                              <span className="w-2 h-2 rounded-full bg-rose-400 animate-pulse shrink-0" />
+                            )}
+                          </span>
                           <span className="block text-xs text-slate-400 truncate">
-                            {description}
+                            {id === 'partner' && partnerInPenalty
+                              ? 'Partner is in Penalty Dimension'
+                              : description}
                           </span>
                         </span>
                       </span>

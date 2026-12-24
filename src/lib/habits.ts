@@ -11,6 +11,22 @@ export type HabitScheduleMode = 'daily' | 'weekdays' | 'custom';
 
 export type HabitShiftPolicy = 'always' | 'skip_call_24h' | 'light_on_post_call';
 
+export type HabitTimeOfDay = 'morning' | 'afternoon' | 'evening' | 'anytime';
+
+export const HABIT_TIME_OF_DAY_ORDER: HabitTimeOfDay[] = [
+  'morning',
+  'afternoon',
+  'evening',
+  'anytime',
+];
+
+export const HABIT_TIME_OF_DAY_LABELS: Record<HabitTimeOfDay, string> = {
+  morning: 'Morning',
+  afternoon: 'Afternoon',
+  evening: 'Evening',
+  anytime: 'Anytime',
+};
+
 export interface RecurringHabit {
   id: string;
   title: string;
@@ -22,6 +38,7 @@ export interface RecurringHabit {
   scheduleMode: HabitScheduleMode;
   customDays: number[]; // 0=Sun..6=Sat
   shiftPolicy: HabitShiftPolicy;
+  timeOfDay?: HabitTimeOfDay;
   paused: boolean;
   createdAt: string;
 }
@@ -185,6 +202,95 @@ export function buildMaterializedHabitTask(
       : {}),
     ...(decision.placementReason ? { placementReason: decision.placementReason } : {}),
   };
+}
+
+export type HabitDayDotState = 'completed' | 'pending_today' | 'missed' | 'off';
+
+export interface HabitDayDot {
+  dateKey: string;
+  shortLabel: string;
+  isToday: boolean;
+  state: HabitDayDotState;
+}
+
+export function computeHabit7DayHistory(
+  habit: RecurringHabit,
+  tasks: DailyTask[],
+  todayKey: string,
+  rota: ShiftRotaState,
+  goals: Goal[] = []
+): { days: HabitDayDot[]; streak: number; completedInWindow: number } {
+  const [y, m, d] = todayKey.split('-').map(Number);
+  const base = new Date(y, (m || 1) - 1, d || 1);
+  const dayChars = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+
+  const completedDates = new Set<string>();
+  const taskDates = new Map<string, DailyTask>();
+  for (const t of tasks) {
+    if (t.habitId === habit.id) {
+      taskDates.set(t.scheduledDate, t);
+      if (t.completed) completedDates.add(t.scheduledDate);
+    }
+  }
+
+  const formatLocal = (dt: Date) =>
+    `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+
+  const days: HabitDayDot[] = [];
+  let completedInWindow = 0;
+
+  for (let offset = 6; offset >= 0; offset--) {
+    const dt = new Date(base);
+    dt.setDate(base.getDate() - offset);
+    const key = formatLocal(dt);
+    const isToday = key === todayKey;
+    const isDone = completedDates.has(key);
+    const existingTask = taskDates.get(key);
+    const scheduled = existingTask ? true : shouldHabitRunOnDate(habit, key, rota, goals).run;
+
+    let state: HabitDayDotState = 'off';
+    if (isDone) {
+      state = 'completed';
+      completedInWindow++;
+    } else if (isToday && scheduled) {
+      state = 'pending_today';
+    } else if (!isToday && scheduled && existingTask) {
+      state = 'missed';
+    } else {
+      state = 'off';
+    }
+
+    days.push({
+      dateKey: key,
+      shortLabel: dayChars[dt.getDay()],
+      isToday,
+      state,
+    });
+  }
+
+  // Compute current habit streak counting backwards from today (allowing today to still be pending)
+  let streak = 0;
+  for (let offset = 0; offset < 60; offset++) {
+    const dt = new Date(base);
+    dt.setDate(base.getDate() - offset);
+    const key = formatLocal(dt);
+    if (completedDates.has(key)) {
+      streak++;
+      continue;
+    }
+    if (offset === 0) {
+      // Today hasn't ended yet; don't break streak if still pending
+      continue;
+    }
+    const scheduled = shouldHabitRunOnDate(habit, key, rota, goals).run;
+    if (!scheduled) {
+      // Rest / off day for this habit doesn't break streak
+      continue;
+    }
+    break;
+  }
+
+  return { days, streak, completedInWindow };
 }
 
 // ============================================================================
