@@ -69,7 +69,7 @@ export const LoginGateView: React.FC<LoginGateViewProps> = ({
 
       <div className="relative z-10 w-full max-w-lg system-panel-active rounded-3xl p-6 sm:p-8 space-y-6">
         <div className="space-y-2 border-b border-purple-500/20 pb-5">
-          <p className="text-xs font-mono uppercase tracking-wider text-purple-300 flex items-center gap-1.5">
+          <p className="text-xs font-medium text-purple-300 flex items-center gap-1.5">
             <Shield className="w-3.5 h-3.5 text-sky-400" />
             <span>Arise System Access</span>
           </p>
@@ -108,7 +108,7 @@ export const LoginGateView: React.FC<LoginGateViewProps> = ({
 
           <div className="flex items-center gap-3 py-1">
             <div className="h-px flex-1 bg-slate-800" />
-            <span className="text-[11px] font-mono uppercase tracking-wider text-slate-500">
+            <span className="text-xs text-slate-400">
               or sync across devices
             </span>
             <div className="h-px flex-1 bg-slate-800" />

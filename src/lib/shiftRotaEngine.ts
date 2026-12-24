@@ -446,8 +446,8 @@ export const SHIFT_META: Record<
   },
   unknown: {
     type: 'unknown',
-    label: 'Blank (Unknown)',
-    shortLabel: 'Blank',
+    label: 'No shift set',
+    shortLabel: 'Unset',
     hasShiftBlock: false,
     triggersRecoveryAfter: false,
     badgeClasses: 'border-slate-600/60 bg-slate-900/70 text-slate-300',
@@ -997,7 +997,7 @@ export function computeDayAvailability(params: {
     explanation = `Confirmed ${shiftDef.label} day — best slot for harder/longer blocks`;
   } else if (shiftDef.isUnknown) {
     cap = settings.unknownDayMaxMinutes;
-    explanation = `Blank / unknown rota (not assumed Off) — conservative ${cap}m cap`;
+    explanation = `No shift set (not assumed Off) — conservative ${cap}m cap`;
   } else {
     cap = shiftDef.maxStudyMinutes;
     const crosses = shiftCrossesMidnight(shiftDef.start, shiftDef.end, shiftType, shiftDef.hasShiftBlock);
@@ -1171,7 +1171,7 @@ export function scheduleGoalTasksWithRota(params: {
         : av.lightReviewOnly
           ? `${def.label} — light review fits after recovery`
           : av.isUnknown
-            ? `Blank (unknown) day — fits within conservative ${rota.settings.unknownDayMaxMinutes}m cap`
+            ? `Unset shift day — fits within conservative ${rota.settings.unknownDayMaxMinutes}m cap`
             : `${def.label} — fits outside shift, sleep & recovery`;
 
       scheduled.push({

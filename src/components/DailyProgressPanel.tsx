@@ -54,7 +54,7 @@ export const DailyProgressPanel: React.FC<DailyProgressPanelProps> = ({
   return (
     <aside
       aria-label="Daily Progress"
-      className="command-card rounded-2xl p-4 sm:p-6 h-fit divide-y divide-slate-800/75"
+      className="border-t border-slate-800/75 pt-5 h-fit divide-y divide-slate-800/65"
     >
       {/* Header + Progress Ring & Counts */}
       <div className="pb-4 sm:pb-5 space-y-4 sm:space-y-5">
@@ -62,7 +62,7 @@ export const DailyProgressPanel: React.FC<DailyProgressPanelProps> = ({
           <h2 className="font-display text-base font-semibold text-slate-100">
             Daily progress
           </h2>
-          <span className="font-mono text-xs tabular-nums text-slate-400">
+          <span className="text-xs tabular-nums text-slate-400">
             {totalCount === 0 ? 'Clear' : `${totalCount - completedCount} left`}
           </span>
         </div>
@@ -160,13 +160,13 @@ export const DailyProgressPanel: React.FC<DailyProgressPanelProps> = ({
               <span className="block text-xs font-medium text-slate-200 truncate">
                 {shiftDef.label}
               </span>
-              <span className="block text-[11px] font-mono tabular-nums text-slate-400">
+              <span className="block text-[11px] tabular-nums text-slate-400">
                 {todayAvailability.availableMinutes}m free
                 {todayAvailability.lightReviewOnly ? ' · light' : ''}
               </span>
             </span>
           </span>
-          <ChevronRight className="w-4 h-4 text-slate-500 shrink-0 transition-transform group-hover:translate-x-0.5" />
+          <ChevronRight className="w-4 h-4 text-slate-400 shrink-0 transition-transform group-hover:translate-x-0.5" />
         </button>
 
         <button
@@ -178,12 +178,12 @@ export const DailyProgressPanel: React.FC<DailyProgressPanelProps> = ({
             <Repeat className="w-4 h-4 text-emerald-400 shrink-0" />
             <span className="min-w-0">
               <span className="block text-xs font-medium text-slate-200">Daily habits</span>
-              <span className="block text-[11px] font-mono tabular-nums text-slate-400">
+              <span className="block text-[11px] tabular-nums text-slate-400">
                 {activeHabitsCount} active recurring
               </span>
             </span>
           </span>
-          <ChevronRight className="w-4 h-4 text-slate-500 shrink-0 transition-transform group-hover:translate-x-0.5" />
+          <ChevronRight className="w-4 h-4 text-slate-400 shrink-0 transition-transform group-hover:translate-x-0.5" />
         </button>
       </div>
     </aside>

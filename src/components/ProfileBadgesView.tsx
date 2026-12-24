@@ -75,6 +75,12 @@ import { notify } from '../lib/systemNotify';
 import { NotificationPrefs } from '../lib/cloudStore';
 import { PWAInstallButton } from './PWAInstallButton';
 import { EmailAuthInlineForm } from './EmailAuthInlineForm';
+import {
+  ACCENT_PALETTE_OPTIONS,
+  AccentPalette,
+  MOBILE_NAV_STYLE_OPTIONS,
+  MobileNavStyle,
+} from './CommandNavigation';
 
 interface ProfileBadgesViewProps {
   profile: HunterProfile;
@@ -106,6 +112,14 @@ interface ProfileBadgesViewProps {
   aiBusy: boolean;
   lastAIProvider: LastAIProviderRecord | null;
   aiQuota: AIQuotaSnapshot;
+  controlledCategory?: 'profile' | 'progression' | 'settings';
+  hideCategorySwitcher?: boolean;
+  mobileNavStyle?: MobileNavStyle;
+  onChangeMobileNavStyle?: (style: MobileNavStyle) => void;
+  accentPalette?: AccentPalette;
+  onChangeAccentPalette?: (palette: AccentPalette) => void;
+  sidebarAutoCollapse?: boolean;
+  onToggleSidebarAutoCollapse?: () => void;
 }
 
 type ProfileCategory = 'profile' | 'progression' | 'settings';
@@ -136,8 +150,18 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
   aiBusy,
   lastAIProvider,
   aiQuota,
+  controlledCategory,
+  hideCategorySwitcher = false,
+  mobileNavStyle = 'floating-orb',
+  onChangeMobileNavStyle,
+  accentPalette = 'shadow-cyan',
+  onChangeAccentPalette,
+  sidebarAutoCollapse = false,
+  onToggleSidebarAutoCollapse,
 }) => {
-  const [activeCategory, setActiveCategory] = useState<ProfileCategory>('profile');
+  const [internalCategory, setInternalCategory] = useState<ProfileCategory>('profile');
+  const activeCategory = controlledCategory ?? internalCategory;
+  const setActiveCategory = setInternalCategory;
   const [progressionSection, setProgressionSection] =
     useState<ProgressionSection>('evaluations');
   const [showEmailPanel, setShowEmailPanel] = useState(false);
@@ -481,7 +505,8 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Clean Profile Category Switcher (Hunter Card removed) */}
+      {/* Category Switcher (hidden when hosted by unified Profile Hub) */}
+      {!hideCategorySwitcher && (
       <div
         role="tablist"
         aria-label="Profile Categories"
@@ -498,7 +523,7 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
               onClick={() => setActiveCategory(tab.id)}
               className={`inline-flex items-center justify-center gap-2 min-h-[44px] px-3.5 sm:px-5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 isActive
-                  ? 'border border-sky-400/45 bg-sky-500/15 text-sky-200 shadow-[0_0_16px_-6px_rgba(56,189,248,0.45)]'
+                  ? 'border border-sky-400/45 bg-sky-500/12 text-sky-200'
                   : 'border border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900/70'
               }`}
             >
@@ -508,6 +533,7 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
           );
         })}
       </div>
+      )}
 
       {/* CATEGORY 1: PROFILE (Identity, Avatars & Partner Task Bank) */}
       {activeCategory === 'profile' && (
@@ -515,11 +541,11 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
           {/* Identity & Avatar */}
           <div className="lg:col-span-7 system-panel rounded-2xl p-5 sm:p-6 space-y-6">
             <form onSubmit={handleSaveProfile} className="space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-base font-semibold text-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-display text-base font-semibold text-slate-100 whitespace-nowrap">
                   Hunter Identity
                 </h3>
-                <span className="text-xs text-slate-400">
+                <span className="text-xs text-slate-400 whitespace-nowrap">
                   {savedNotice ? 'Saved' : 'Auto-syncs when signed in'}
                 </span>
               </div>
@@ -535,7 +561,7 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
                     maxLength={80}
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    className="w-full min-h-[44px] rounded-xl border border-purple-500/25 bg-slate-950/70 px-3.5 py-2 text-sm text-slate-100 focus:outline-none focus:border-sky-400"
+                    className="system-input w-full min-h-[44px] px-3.5 py-2"
                   />
                 </div>
 
@@ -547,7 +573,7 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
                     id="hunter-title"
                     value={equippedTitle}
                     onChange={(e) => setEquippedTitle(e.target.value)}
-                    className="w-full min-h-[44px] rounded-xl border border-purple-500/25 bg-slate-950/70 px-3.5 py-2 text-sm text-slate-100 focus:outline-none focus:border-sky-400"
+                    className="system-select w-full min-h-[44px] px-3.5 py-2"
                   >
                     {Array.from(new Set(availableTitles)).map((t) => (
                       <option key={t} value={t}>
@@ -561,7 +587,7 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
               <div className="flex justify-end">
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl border border-sky-400/35 bg-sky-500/10 text-sky-300 text-sm font-semibold hover:bg-sky-500/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="btn-primary inline-flex items-center gap-1.5 min-h-[42px] px-5 py-2 text-sm whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Check className="w-4 h-4 shrink-0" />
                   <span>Save Profile</span>
@@ -597,7 +623,7 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
                           : 'border-slate-800/80 bg-[#070b14] hover:border-slate-600'
                       }`}
                     >
-                      <div className="relative aspect-square rounded-lg overflow-hidden bg-slate-900 mb-2 flex items-center justify-center">
+                      <div className="relative aspect-square rounded-full overflow-hidden bg-[#060a14] border border-slate-800/80 mb-2 flex items-center justify-center">
                         <span
                           aria-hidden="true"
                           className="font-display text-sm font-semibold text-slate-400 select-none"
@@ -632,7 +658,7 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
                 <Users className="w-4 h-4 text-purple-400 shrink-0" />
                 <h3>Partner Task Bank</h3>
               </div>
-              <span className="text-xs font-mono text-slate-400 tabular-nums">
+              <span className="text-xs text-slate-400 tabular-nums">
                 {partnerTaskBank.length} / 30 saved
               </span>
             </div>
@@ -1069,11 +1095,161 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
         </div>
       )}
 
-      {/* CATEGORY 3: SETTINGS (Alerts, Audio & Previews, Cloud Sync, AI Provider, Danger Zone) */}
+      {/* CATEGORY 3: APP OPTIONS (Accent Palette, Navigation Style, Alerts, Audio, Cloud Sync, Danger Zone) */}
       {activeCategory === 'settings' && (
+        <div className="space-y-8">
+          {/* Accent Palette Picker (Desktop & Mobile) */}
+          <section className="border-t border-slate-800/75 pt-6 space-y-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div>
+                <h3 className="font-display text-base font-semibold text-slate-100">
+                  Accent Palette
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Tints primary buttons, XP bars, focus rings, and the Floating Orb sigil.
+                </p>
+              </div>
+              <span className="text-xs font-medium" style={{ color: 'var(--accent-primary)' }}>
+                {ACCENT_PALETTE_OPTIONS.find((p) => p.id === accentPalette)?.label}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {ACCENT_PALETTE_OPTIONS.map((pal) => {
+                const selected = accentPalette === pal.id;
+                return (
+                  <button
+                    key={pal.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => onChangeAccentPalette?.(pal.id)}
+                    className={`text-left rounded-xl p-3.5 border transition-colors cursor-pointer flex items-center gap-3 ${
+                      selected
+                        ? 'border-[color:var(--accent-primary)] bg-white/[0.04]'
+                        : 'border-slate-800/80 bg-[#0a101d]/60 hover:border-slate-600'
+                    }`}
+                  >
+                    <span
+                      className="w-8 h-8 rounded-full shrink-0 border border-white/15"
+                      style={{ background: pal.swatch }}
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-slate-100 truncate">{pal.label}</p>
+                      <p className="text-[11px] text-slate-400 truncate">{pal.description}</p>
+                    </div>
+                    {selected && (
+                      <Check
+                        className="w-4 h-4 shrink-0"
+                        style={{ color: 'var(--accent-primary)' }}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Mobile-only Navigation Style Preferences */}
+          <section className="md:hidden border-t border-slate-800/75 pt-6 space-y-5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div>
+                <h3 className="font-display text-base font-semibold text-slate-100">
+                  Mobile Navigation
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Choose how navigation sits on mobile screens. Changes apply immediately.
+                </p>
+              </div>
+              <span className="text-xs text-sky-300 font-medium">
+                {MOBILE_NAV_STYLE_OPTIONS.find((o) => o.id === mobileNavStyle)?.label}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {MOBILE_NAV_STYLE_OPTIONS.map((opt) => {
+                const selected = mobileNavStyle === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => onChangeMobileNavStyle?.(opt.id)}
+                    className={`text-left rounded-xl p-4 border transition-colors cursor-pointer space-y-2 ${
+                      selected
+                        ? 'border-sky-400/60 bg-sky-500/10'
+                        : 'border-slate-800/80 bg-[#0a101d]/60 hover:border-slate-600'
+                    }`}
+                  >
+                    {/* Minimal visual wireframe diagram */}
+                    <div className="h-14 rounded-lg bg-[#060a14] border border-slate-800/80 relative overflow-hidden">
+                      {opt.id === 'floating-orb' && (
+                        <>
+                          <span className="absolute bottom-7 right-2.5 w-8 h-1.5 rounded-full bg-slate-700/80" />
+                          <span className="absolute bottom-9.5 right-2.5 w-6 h-1.5 rounded-full bg-slate-700/60" />
+                          <span className="absolute bottom-2 right-2 w-4 h-4 rounded-full bg-sky-400" />
+                        </>
+                      )}
+                      {opt.id === 'floating-capsule' && (
+                        <span className="absolute bottom-2 right-2 w-14 h-4 rounded-full bg-sky-400/25 border border-sky-400/60 flex items-center justify-center gap-1 px-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-sky-300" />
+                          <span className="w-6 h-1 rounded-full bg-slate-200/80" />
+                        </span>
+                      )}
+                      {opt.id === 'bottom-bar' && (
+                        <span className="absolute bottom-0 inset-x-0 h-4 bg-slate-900 border-t border-slate-700/80 flex items-center justify-around px-2">
+                          <span className="w-2.5 h-1.5 rounded-sm bg-sky-400" />
+                          <span className="w-2.5 h-1.5 rounded-sm bg-slate-600" />
+                          <span className="w-2.5 h-1.5 rounded-sm bg-slate-600" />
+                          <span className="w-2.5 h-1.5 rounded-sm bg-slate-600" />
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold text-slate-100">{opt.label}</span>
+                      {selected && <Check className="w-4 h-4 text-sky-300 shrink-0" />}
+                    </div>
+                    <p className="text-xs text-slate-400 leading-snug">{opt.description}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Desktop-only Sidebar Preferences */}
+          {onToggleSidebarAutoCollapse && (
+            <section className="hidden md:flex border-t border-slate-800/75 pt-6 items-center justify-between gap-4">
+              <div>
+                <h3 className="font-display text-base font-semibold text-slate-100">
+                  Desktop Sidebar
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Auto-collapse the sidebar until you hover over it.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={sidebarAutoCollapse}
+                onClick={onToggleSidebarAutoCollapse}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border p-0.5 transition-colors cursor-pointer ${
+                  sidebarAutoCollapse
+                    ? 'bg-sky-500/80 border-sky-400/50'
+                    : 'bg-slate-800/90 border-slate-700'
+                }`}
+              >
+                <span
+                  className={`block h-4.5 w-4.5 rounded-full bg-white transition-transform ${
+                    sidebarAutoCollapse ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </section>
+          )}
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Column: Alerts, Sound Effects, and Notification Previews */}
-          <div className="lg:col-span-7 system-panel rounded-2xl p-5 sm:p-6 space-y-6">
+          <div className="lg:col-span-7 system-panel pt-6 space-y-6">
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-slate-100 font-semibold text-base">
@@ -1755,6 +1931,7 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
             </div>
           </div>
         </div>
+        </div>
       )}
 
       {/* Reset Progress Confirmation Modal */}
@@ -1764,7 +1941,7 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
         maxWidthClass="max-w-md"
         ariaLabel="Confirm Progress Reset"
       >
-        <div className="w-full max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-3xl md:rounded-2xl border border-rose-500/50 bg-[#080b18] p-5 sm:p-6 pb-safe-sheet shadow-[0_0_40px_-10px_rgba(244,63,94,0.45)] space-y-5">
+        <div className="w-full max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-3xl md:rounded-2xl border border-rose-500/35 bg-[#0a101d] p-5 sm:p-6 pb-safe-sheet shadow-[0_24px_60px_-16px_rgba(0,0,0,0.8)] space-y-5">
           <div className="md:hidden w-10 h-1 rounded-full bg-rose-400/30 mx-auto -mt-1.5 mb-1" aria-hidden="true" />
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/40 flex items-center justify-center shrink-0">
@@ -1806,7 +1983,7 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
                   setResetting(false);
                 }
               }}
-              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60 shadow-[0_0_20px_-6px_rgba(244,63,94,0.7)]"
+              className="btn-destructive inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2 text-sm cursor-pointer disabled:opacity-60"
             >
               <RotateCcw className="w-4 h-4 shrink-0" />
               <span>{resetting ? 'Resetting...' : 'Yes, Reset Progress'}</span>

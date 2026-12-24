@@ -89,7 +89,7 @@ export const PublicHunterCardView: React.FC<{
             <div className="absolute inset-0 bg-gradient-to-t from-[#080B18] via-[#080B18]/45 to-transparent" />
             <div className="absolute bottom-4 left-6 right-6 flex items-end justify-between gap-4">
               <div className="flex items-center gap-4">
-                <div className="w-16 h-16 rounded-2xl overflow-hidden border border-purple-400/60 bg-slate-900 shrink-0 shadow-[0_0_20px_-4px_rgba(168,85,247,0.55)]">
+                <div className="w-16 h-16 rounded-full overflow-hidden border border-slate-700/80 bg-[#060a14] shrink-0">
                   <img
                     src={avatar.imagePath}
                     alt={avatar.label}

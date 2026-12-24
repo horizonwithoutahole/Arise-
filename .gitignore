@@ -18,3 +18,11 @@ coverage/
 *firebase-adminsdk*.json
 *.secret
 *.secrets
+
+# Local tooling, snapshots, and export archives
+.agents/
+.antigravity/
+.aistudio/
+.restore-points/
+.vscode/
+arise-revised-for-ai-studio.zip

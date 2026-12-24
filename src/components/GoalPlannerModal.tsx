@@ -1192,7 +1192,7 @@ export const GoalPlannerModal: React.FC<GoalPlannerModalProps> = ({
                   onClick={() => setDailySessionsPerDay(count)}
                   className={`min-h-[44px] rounded-lg border px-2 py-1.5 text-left transition-all cursor-pointer ${
                     active
-                      ? 'border-sky-400 bg-sky-500/20 text-sky-100 shadow-[0_0_12px_rgba(56,189,248,0.18)]'
+                      ? 'border-sky-400/70 bg-sky-500/15 text-sky-100'
                       : 'border-slate-700 bg-slate-900/75 text-slate-300 hover:border-slate-500'
                   }`}
                 >
@@ -1609,7 +1609,7 @@ export const GoalPlannerModal: React.FC<GoalPlannerModalProps> = ({
                             onClick={() => setQbankApproach('randomized')}
                             className={`min-h-[54px] rounded-xl border p-3 text-left transition-all cursor-pointer flex items-start gap-2.5 ${
                               qbankApproach === 'randomized'
-                                ? 'border-sky-400 bg-sky-500/20 text-sky-100 shadow-[0_0_12px_rgba(56,189,248,0.2)]'
+                                ? 'border-sky-400/70 bg-sky-500/15 text-sky-100'
                                 : 'border-slate-700 bg-slate-900/75 text-slate-300 hover:border-slate-500'
                             }`}
                           >
@@ -1627,7 +1627,7 @@ export const GoalPlannerModal: React.FC<GoalPlannerModalProps> = ({
                             onClick={() => setQbankApproach('system_by_system')}
                             className={`min-h-[54px] rounded-xl border p-3 text-left transition-all cursor-pointer flex items-start gap-2.5 ${
                               qbankApproach === 'system_by_system'
-                                ? 'border-purple-400 bg-purple-500/20 text-purple-100 shadow-[0_0_12px_rgba(168,85,247,0.2)]'
+                                ? 'border-purple-400/70 bg-purple-500/15 text-purple-100'
                                 : 'border-slate-700 bg-slate-900/75 text-slate-300 hover:border-slate-500'
                             }`}
                           >

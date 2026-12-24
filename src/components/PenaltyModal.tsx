@@ -177,18 +177,15 @@ export const PenaltyModal: React.FC<PenaltyModalProps> = ({
       ariaLabel="System Penalty Judgment"
     >
       {penalty && (
-      <div className="w-full max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-3xl md:rounded-2xl border border-rose-500/50 bg-[#090B16] shadow-[0_0_40px_-10px_rgba(244,63,94,0.5)] p-5 sm:p-6 pb-safe-sheet space-y-5">
-        <div className="md:hidden w-10 h-1 rounded-full bg-rose-400/30 mx-auto -mt-1.5 mb-1" aria-hidden="true" />
+      <div className="w-full max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-3xl md:rounded-2xl border border-rose-500/40 bg-[#0a101d] shadow-[0_24px_60px_-16px_rgba(0,0,0,0.82)] p-5 sm:p-6 pb-safe-sheet space-y-5">
+        <div className="md:hidden w-10 h-1 rounded-full bg-slate-600/70 mx-auto -mt-1.5 mb-1" aria-hidden="true" />
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-start gap-3">
-            <div className="w-11 h-11 rounded-xl bg-rose-500/15 border border-rose-500/40 flex items-center justify-center shrink-0">
+            <div className="w-11 h-11 rounded-xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center shrink-0">
               <ShieldAlert className="w-6 h-6 text-rose-400" />
             </div>
             <div>
-              <p className="text-xs font-mono uppercase tracking-wider text-rose-400">
-                System Penalty Judgment
-              </p>
-              <h2 className="text-xl font-bold text-slate-100 mt-0.5">
+              <h2 className="font-display text-xl font-bold text-slate-50">
                 {isDimensionMode
                   ? 'Penalty Dimension: 30-Minute Survival Trial'
                   : '3 Missed Quests Threshold Reached'}
@@ -308,7 +305,7 @@ export const PenaltyModal: React.FC<PenaltyModalProps> = ({
                   <Clock className="w-5 h-5" />
                 </div>
                 <div>
-                  <p className="text-xs font-mono uppercase tracking-wider text-slate-400">
+                  <p className="text-xs font-medium text-slate-400">
                     Shared Penalty Timer
                   </p>
                   <p
@@ -350,7 +347,7 @@ export const PenaltyModal: React.FC<PenaltyModalProps> = ({
                 onClick={() => setSelectedOption('system')}
                 className={`min-h-[44px] px-2 sm:px-3 py-2 rounded-xl border text-[11px] sm:text-xs font-semibold transition-all flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer ${
                   selectedOption === 'system'
-                    ? 'border-sky-400/70 bg-sky-500/20 text-sky-200 shadow-[0_0_16px_-6px_rgba(56,189,248,0.5)]'
+                    ? 'border-sky-400/60 bg-sky-500/15 text-sky-200'
                     : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:text-slate-200'
                 }`}
               >
@@ -363,7 +360,7 @@ export const PenaltyModal: React.FC<PenaltyModalProps> = ({
                 onClick={() => setSelectedOption('fixed')}
                 className={`min-h-[44px] px-2 sm:px-3 py-2 rounded-xl border text-[11px] sm:text-xs font-semibold transition-all flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer ${
                   selectedOption === 'fixed'
-                    ? 'border-purple-400/70 bg-purple-500/20 text-purple-200 shadow-[0_0_16px_-6px_rgba(168,85,247,0.5)]'
+                    ? 'border-purple-400/60 bg-purple-500/15 text-purple-200'
                     : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:text-slate-200'
                 }`}
               >
@@ -376,7 +373,7 @@ export const PenaltyModal: React.FC<PenaltyModalProps> = ({
                 onClick={() => void handleSelectPartnerTab()}
                 className={`relative min-h-[44px] px-2 sm:px-3 py-2 rounded-xl border text-[11px] sm:text-xs font-semibold transition-all flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer ${
                   selectedOption === 'partner'
-                    ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200 shadow-[0_0_16px_-6px_rgba(52,211,153,0.45)]'
+                    ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-200'
                     : 'border-slate-800 bg-slate-950/70 text-slate-400 hover:text-slate-200'
                 }`}
               >
@@ -432,7 +429,7 @@ export const PenaltyModal: React.FC<PenaltyModalProps> = ({
                 {systemTask ? (
                   <div className="rounded-xl border border-sky-400/30 bg-sky-950/25 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div className="space-y-1">
-                      <span className="inline-block text-[11px] font-mono uppercase tracking-wider text-sky-300">
+                      <span className="inline-block text-xs font-medium text-sky-300">
                         {systemTask.minutes} Minutes · Physical / Focus Trial
                       </span>
                       <p className="text-sm sm:text-base font-semibold text-slate-100">
@@ -503,7 +500,7 @@ export const PenaltyModal: React.FC<PenaltyModalProps> = ({
                 {livePartnerTask && (
                   <div className="rounded-xl border border-rose-400/45 bg-rose-950/35 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div className="space-y-1 min-w-0">
-                      <span className="inline-block text-[11px] font-mono uppercase tracking-wider text-rose-300">
+                      <span className="inline-block text-xs font-medium text-rose-300">
                         Live Task from {partnerName ?? 'Partner'}
                       </span>
                       <p className="text-sm sm:text-base font-semibold text-slate-50 break-words">

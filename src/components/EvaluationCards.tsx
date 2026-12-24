@@ -59,19 +59,19 @@ export const MonthlyStatusWindowCard: React.FC<MonthlyStatusWindowCardProps> = (
 
   return (
     <div className="system-panel-active rounded-2xl p-5 sm:p-6 space-y-4 border border-sky-400/40 shadow-[0_0_28px_-10px_rgba(56,189,248,0.45)]">
-      {/* Window Header */}
-      <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-purple-500/25">
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-800/80">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <Activity className="w-4 h-4 text-sky-400 shrink-0" />
-            <span className="text-xs font-mono uppercase tracking-wider text-sky-300 font-semibold">
+            <span className="text-sm font-display font-semibold text-slate-100">
               Monthly Status Window
             </span>
-            <span className="text-xs font-mono text-purple-300">
+            <span className="text-xs text-purple-300 font-medium">
               · {stats.monthLabel}
             </span>
           </div>
-          <p className="text-[11px] font-mono text-slate-400">
+          <p className="text-xs text-slate-400">
             Compiled {record.generatedDate} · Period {stats.monthKey}
           </p>
         </div>
@@ -97,26 +97,26 @@ export const MonthlyStatusWindowCard: React.FC<MonthlyStatusWindowCardProps> = (
       </div>
 
       {/* System Assessment */}
-      <p className="text-xs sm:text-sm font-mono text-sky-100 leading-relaxed">
+      <p className="text-sm text-slate-200 leading-relaxed">
         {aiResult.assessment}
       </p>
 
       {/* Diagnostic Readout */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-        <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-3 space-y-1">
-          <p className="font-mono uppercase tracking-wider text-[10px] text-emerald-300">
+        <div className="rounded-xl border border-emerald-500/25 bg-emerald-950/15 p-3 space-y-1">
+          <p className="text-[11px] font-medium text-emerald-300">
             Strongest Area
           </p>
           <p className="text-slate-100 font-medium">{aiResult.strongest_area}</p>
         </div>
-        <div className="rounded-xl border border-rose-500/30 bg-rose-950/20 p-3 space-y-1">
-          <p className="font-mono uppercase tracking-wider text-[10px] text-rose-300">
+        <div className="rounded-xl border border-rose-500/25 bg-rose-950/15 p-3 space-y-1">
+          <p className="text-[11px] font-medium text-rose-300">
             Weakest Area
           </p>
           <p className="text-slate-100 font-medium">{aiResult.weakest_area}</p>
         </div>
-        <div className="rounded-xl border border-purple-500/35 bg-purple-950/25 p-3 space-y-1">
-          <p className="font-mono uppercase tracking-wider text-[10px] text-purple-300">
+        <div className="rounded-xl border border-purple-500/25 bg-purple-950/15 p-3 space-y-1">
+          <p className="text-[11px] font-medium text-purple-300">
             Next Month Focus
           </p>
           <p className="text-slate-100 font-medium">{aiResult.next_month_focus}</p>

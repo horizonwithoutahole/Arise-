@@ -164,7 +164,12 @@ export const AnimatedDisclosure: React.FC<AnimatedDisclosureProps> = ({
   headerClassName,
   contentClassName,
 }) => (
-  <div className={cn('rounded-xl border border-slate-800/90 bg-slate-950/55 overflow-hidden', className)}>
+  <div
+    className={cn(
+      'rounded-xl border border-slate-800/80 bg-[#0a101d]/80 overflow-hidden',
+      className
+    )}
+  >
     <button
       type="button"
       onClick={onToggle}
@@ -238,7 +243,7 @@ export function SegmentedControl<T extends string>({
       role="tablist"
       aria-label={ariaLabel}
       className={cn(
-        'inline-flex items-center gap-1 p-1 rounded-xl border border-slate-800/90 bg-slate-950/75 backdrop-blur-md',
+        'inline-flex items-center gap-1 p-1 rounded-xl border border-slate-800/80 bg-[#060a14]',
         fullWidth && 'w-full',
         className
       )}
@@ -415,7 +420,7 @@ export const AnimatedDrawer: React.FC<AnimatedDrawerProps> = ({
             exit={{ x: '100%', opacity: 0.6 }}
             transition={drawerSpring}
             className={cn(
-              'hidden md:flex relative z-10 h-full flex-col border-l border-sky-400/25 bg-[#070c18]/98 backdrop-blur-xl shadow-[-20px_0_60px_-20px_rgba(0,0,0,0.85)]',
+              'hidden md:flex relative z-10 h-full flex-col border-l border-slate-800/90 bg-[#080d1a] shadow-[-20px_0_56px_-18px_rgba(0,0,0,0.78)]',
               widthClass
             )}
           >
@@ -431,7 +436,7 @@ export const AnimatedDrawer: React.FC<AnimatedDrawerProps> = ({
             animate={{ y: 0 }}
             exit={{ y: '100%' }}
             transition={drawerSpring}
-            className="md:hidden relative z-10 w-full max-h-[86dvh] flex flex-col rounded-t-3xl border-t border-sky-400/30 bg-[#070c18] shadow-[0_-20px_60px_-15px_rgba(0,0,0,0.85)] pb-safe-sheet"
+            className="md:hidden relative z-10 w-full max-h-[86dvh] flex flex-col rounded-t-3xl border-t border-slate-700/80 bg-[#080d1a] shadow-[0_-20px_56px_-16px_rgba(0,0,0,0.8)] pb-safe-sheet"
           >
             <div className="w-10 h-1 rounded-full bg-slate-700/90 mx-auto mt-2.5 mb-1 shrink-0" aria-hidden="true" />
             {children}
