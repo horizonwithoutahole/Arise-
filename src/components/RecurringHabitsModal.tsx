@@ -411,7 +411,7 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
               )}
             >
               {completedToday ? (
-                <span className="w-6 h-6 rounded-full bg-emerald-500/20 border border-emerald-400/80 flex items-center justify-center text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.28)]">
+                <span className="w-6 h-6 rounded-full bg-emerald-500/15 border border-emerald-400/70 flex items-center justify-center text-emerald-300">
                   <Check className="w-3.5 h-3.5 stroke-[2.6]" />
                 </span>
               ) : dueToday ? (
@@ -489,7 +489,7 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
                       className={cn(
                         'w-2.5 h-2.5 rounded-full transition-colors',
                         day.state === 'completed'
-                          ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.55)]'
+                          ? 'bg-emerald-400'
                           : day.state === 'pending_today'
                             ? 'border-[1.5px] border-sky-400 bg-sky-500/15'
                             : day.state === 'missed'
@@ -590,7 +590,7 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
               )}
             >
               {completedToday ? (
-                <span className="w-6 h-6 rounded-full bg-violet-500/25 border border-violet-400/85 flex items-center justify-center text-violet-200 shadow-[0_0_10px_rgba(167,139,250,0.3)]">
+                <span className="w-6 h-6 rounded-full bg-violet-500/20 border border-violet-400/75 flex items-center justify-center text-violet-200">
                   <Check className="w-3.5 h-3.5 stroke-[2.6]" />
                 </span>
               ) : dueToday ? (
@@ -656,7 +656,7 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
                     className={cn(
                       'w-2.5 h-2.5 rounded-full transition-colors',
                       day.state === 'completed'
-                        ? 'bg-violet-400 shadow-[0_0_6px_rgba(167,139,250,0.55)]'
+                        ? 'bg-violet-400'
                         : day.state === 'pending_today'
                           ? 'border-[1.5px] border-violet-400 bg-violet-500/15'
                           : day.state === 'missed'
@@ -703,8 +703,8 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
     <div
       className={
         embedded
-          ? 'w-full command-card rounded-2xl p-4 sm:p-6 space-y-5'
-          : 'w-full max-w-2xl max-h-[92dvh] overflow-y-auto overscroll-contain system-panel-active rounded-t-3xl md:rounded-2xl p-4 sm:p-6 pb-safe-sheet space-y-5'
+          ? 'w-full space-y-6'
+          : 'w-full max-w-2xl max-h-[92dvh] overflow-y-auto overscroll-contain system-dialog rounded-t-3xl md:rounded-2xl p-4 sm:p-6 pb-safe-sheet space-y-5'
       }
     >
       {!embedded && (
@@ -717,11 +717,18 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
       {/* Header */}
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
-          <h2 className="font-display text-lg sm:text-xl font-semibold text-slate-100 flex items-center gap-2">
-            <Repeat className="w-5 h-5 text-emerald-400 shrink-0" />
-            <span>Daily Habits</span>
-          </h2>
-          <p className="text-xs font-mono tabular-nums text-slate-400">
+          {embedded ? (
+            <h1 className="font-display text-2xl font-bold text-slate-50 tracking-tight flex items-center gap-2">
+              <Repeat className="w-5 h-5 text-emerald-400 shrink-0" />
+              <span>Daily Habits</span>
+            </h1>
+          ) : (
+            <h2 className="font-display text-lg sm:text-xl font-semibold text-slate-100 flex items-center gap-2">
+              <Repeat className="w-5 h-5 text-emerald-400 shrink-0" />
+              <span>Daily Habits</span>
+            </h2>
+          )}
+          <p className="text-xs tabular-nums text-slate-400">
             {todaySummary.dueCount > 0 ? (
               <>
                 <span className="text-emerald-300 font-semibold">
@@ -1058,10 +1065,10 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
 
       {/* Empty State */}
       {habits.length === 0 && sharedHabits.length === 0 ? (
-        <div className="rounded-xl border border-slate-800 bg-slate-950/45 p-6 text-center space-y-3">
-          <Repeat className="w-7 h-7 text-slate-500 mx-auto" />
+        <div className="border-t border-slate-800/75 pt-8 pb-4 text-center space-y-3">
+          <Repeat className="w-7 h-7 text-slate-400 mx-auto" />
           <div className="space-y-1">
-            <p className="text-sm font-medium text-slate-200">No recurring habits yet</p>
+            <p className="text-sm font-medium text-slate-100">No recurring habits yet</p>
             <p className="text-xs text-slate-400 max-w-sm mx-auto">
               Group daily routines by morning, afternoon, or evening and track 7-day streaks with one-tap check-ins.
             </p>
@@ -1069,7 +1076,7 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
           {!showForm && (
             <TactileButton
               onClick={openNewForm}
-              className="min-h-[40px] px-4 rounded-xl system-btn-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              className="btn-primary min-h-[40px] px-5 text-xs inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>Add First Habit</span>

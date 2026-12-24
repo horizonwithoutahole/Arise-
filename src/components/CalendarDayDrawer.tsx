@@ -119,12 +119,12 @@ export const CalendarDayDrawer: React.FC<CalendarDayDrawerProps> = ({
       <div className="px-5 pt-4 pb-3.5 border-b border-slate-800/80 flex items-start justify-between gap-3 shrink-0">
         <div className="space-y-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-[11px] font-mono uppercase tracking-[0.16em] text-sky-400">
+            <span className="text-xs font-medium text-sky-300">
               {weekday}
             </span>
             {isToday && (
-              <span className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/45 text-[10px] font-mono font-semibold text-sky-200">
-                TODAY
+              <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/35 text-[10px] font-semibold text-sky-200">
+                Today
               </span>
             )}
           </div>
@@ -150,7 +150,7 @@ export const CalendarDayDrawer: React.FC<CalendarDayDrawerProps> = ({
           style={accent.cellStyle}
         >
           {partnerName && (
-            <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.14em] text-sky-300">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-sky-300">
               <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
               <span>Your Shift</span>
             </div>
@@ -217,11 +217,11 @@ export const CalendarDayDrawer: React.FC<CalendarDayDrawerProps> = ({
             style={partnerAccent.cellStyle}
           >
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.14em] text-violet-300">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-violet-300">
                 <span className="w-1.5 h-1.5 rounded-full bg-violet-400" />
                 <span>{partnerName}&apos;s Shift</span>
               </div>
-              <span className="text-[10px] font-mono text-slate-400">Read-only</span>
+              <span className="text-[11px] text-slate-400">Read-only</span>
             </div>
 
             <div className="flex items-start justify-between gap-3">

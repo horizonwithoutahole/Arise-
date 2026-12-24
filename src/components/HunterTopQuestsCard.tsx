@@ -12,6 +12,7 @@ import {
 import {
   calculateTaskReward,
   DailyTask,
+  DIFFICULTY_TABLE,
   getTaskPrimaryStat,
   Goal,
   QuestType,
@@ -19,6 +20,7 @@ import {
 } from '../lib/systemEngine';
 import { CloudHunterProfile } from '../lib/cloudStore';
 import { snappySpring } from '../lib/motionPresets';
+import { HoldToMissCircle } from './QuestBoardSection';
 
 interface HunterTopQuestsCardProps {
   profile: CloudHunterProfile;
@@ -27,6 +29,7 @@ interface HunterTopQuestsCardProps {
   completedCount: number;
   getTaskQuestType: (task: DailyTask) => QuestType;
   onCompleteTask: (task: DailyTask) => void;
+  onMarkTaskMissed?: (task: DailyTask) => void;
   onOpenQuestsTab: () => void;
 }
 
@@ -57,6 +60,7 @@ export const HunterTopQuestsCard: React.FC<HunterTopQuestsCardProps> = ({
   completedCount,
   getTaskQuestType,
   onCompleteTask,
+  onMarkTaskMissed,
   onOpenQuestsTab,
 }) => {
   const topQuests = useMemo(() => {
@@ -80,7 +84,7 @@ export const HunterTopQuestsCard: React.FC<HunterTopQuestsCardProps> = ({
   return (
     <section
       aria-label="Today's Top Quests"
-      className="command-card rounded-2xl p-4 sm:p-6 space-y-3.5"
+      className="border-t border-slate-800/75 pt-5 space-y-3.5"
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-3">
@@ -89,7 +93,7 @@ export const HunterTopQuestsCard: React.FC<HunterTopQuestsCardProps> = ({
             <h2 className="font-display text-base font-semibold text-slate-100">
               Today&apos;s Focus
             </h2>
-            <span className="font-mono text-xs tabular-nums text-slate-400">
+            <span className="text-xs tabular-nums text-slate-400">
               {pendingTasks.length} pending
             </span>
           </div>
@@ -107,9 +111,9 @@ export const HunterTopQuestsCard: React.FC<HunterTopQuestsCardProps> = ({
 
       {/* Focused List */}
       {topQuests.length === 0 ? (
-        <div className="rounded-xl border border-slate-800/75 bg-slate-950/40 px-4 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="border-t border-slate-800/75 pt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <span className="w-9 h-9 rounded-full bg-emerald-500/12 border border-emerald-400/30 flex items-center justify-center shrink-0">
+            <span className="w-9 h-9 rounded-full bg-emerald-500/12 flex items-center justify-center shrink-0">
               <CheckCircle2 className="w-4.5 h-4.5 text-emerald-400" />
             </span>
             <div className="min-w-0">
@@ -127,7 +131,7 @@ export const HunterTopQuestsCard: React.FC<HunterTopQuestsCardProps> = ({
           <button
             type="button"
             onClick={onOpenQuestsTab}
-            className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 rounded-xl border border-slate-700/80 bg-[#0b1120] hover:bg-slate-800/80 text-xs font-medium text-slate-100 transition-colors cursor-pointer shrink-0"
+            className="btn-secondary inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 rounded-lg text-xs cursor-pointer shrink-0"
           >
             <Plus className="w-3.5 h-3.5 text-sky-300" />
             <span>Open Quests</span>
@@ -204,7 +208,7 @@ export const HunterTopQuestsCard: React.FC<HunterTopQuestsCardProps> = ({
                     ) : (
                       <>
                         <span>·</span>
-                        <span className="inline-flex items-center gap-1 font-sans text-slate-500">
+                        <span className="inline-flex items-center gap-1 font-sans text-slate-400">
                           <Compass className="w-3 h-3 shrink-0" />
                           <span>Side</span>
                         </span>
@@ -212,6 +216,16 @@ export const HunterTopQuestsCard: React.FC<HunterTopQuestsCardProps> = ({
                     )}
                   </p>
                 </div>
+
+                {onMarkTaskMissed && (
+                  <div className="shrink-0 pl-1">
+                    <HoldToMissCircle
+                      taskTitle={task.title}
+                      penaltyXp={DIFFICULTY_TABLE[task.difficulty].penaltyXpLoss}
+                      onConfirm={() => onMarkTaskMissed(task)}
+                    />
+                  </div>
+                )}
               </div>
             );
           })}

@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ARISE — Desktop &amp; Mobile Live Preview</title>
+    <style>
+      :root {
+        --bg: #050811;
+        --surface: #0b1120;
+        --border: rgba(148, 163, 184, 0.16);
+        --text: #eef2f7;
+        --muted: #94a3b8;
+        --accent: #38bdf8;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--text);
+        font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        overflow: hidden;
+      }
+
+      .toolbar {
+        height: 52px;
+        padding: 0 18px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        border-bottom: 1px solid var(--border);
+        background: rgba(8, 12, 22, 0.92);
+        backdrop-filter: blur(12px);
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+      }
+
+      .brand-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        background: var(--accent);
+        box-shadow: 0 0 10px rgba(56, 189, 248, 0.7);
+      }
+
+      .brand span {
+        color: var(--muted);
+        font-weight: 400;
+        letter-spacing: 0;
+      }
+
+      .controls {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .segmented {
+        display: inline-flex;
+        padding: 3px;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+        background: #060a14;
+        gap: 2px;
+      }
+
+      button {
+        appearance: none;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--muted);
+        font: inherit;
+        font-size: 12px;
+        font-weight: 500;
+        padding: 6px 12px;
+        border-radius: 7px;
+        cursor: pointer;
+        transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+      }
+
+      button:hover {
+        color: var(--text);
+        background: rgba(30, 41, 59, 0.55);
+      }
+
+      button.active {
+        background: rgba(56, 189, 248, 0.14);
+        border-color: rgba(56, 189, 248, 0.35);
+        color: #e0f2fe;
+      }
+
+      .btn-action {
+        border-color: var(--border);
+        background: rgba(15, 23, 42, 0.72);
+        color: var(--text);
+      }
+
+      .stage {
+        height: calc(100vh - 52px);
+        padding: 20px;
+        display: flex;
+        align-items: stretch;
+        justify-content: center;
+        gap: 24px;
+        overflow: hidden;
+      }
+
+      .pane {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+      }
+
+      .pane.desktop {
+        flex: 1 1 auto;
+      }
+
+      .pane.mobile {
+        flex: 0 0 390px;
+      }
+
+      .pane.hidden {
+        display: none;
+      }
+
+      .pane-label {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 4px 8px;
+        font-size: 11px;
+        color: var(--muted);
+        letter-spacing: 0.02em;
+      }
+
+      .pane-label strong {
+        color: var(--text);
+        font-weight: 600;
+      }
+
+      .frame-shell {
+        flex: 1 1 auto;
+        min-height: 0;
+        border-radius: 16px;
+        border: 1px solid var(--border);
+        background: #070b14;
+        overflow: hidden;
+        box-shadow: 0 24px 64px -20px rgba(0, 0, 0, 0.85);
+      }
+
+      .pane.mobile .frame-shell {
+        border-radius: 36px;
+        border: 6px solid #161f33;
+        box-shadow: 0 24px 64px -18px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(148, 163, 184, 0.14);
+      }
+
+      iframe {
+        width: 100%;
+        height: 100%;
+        border: 0;
+        display: block;
+        background: #070b14;
+      }
+
+      @media (max-width: 960px) {
+        .stage {
+          flex-direction: column;
+          overflow-y: auto;
+          height: auto;
+          min-height: calc(100vh - 52px);
+        }
+        .pane.desktop,
+        .pane.mobile {
+          flex: none;
+          width: 100%;
+          max-width: 390px;
+          height: 760px;
+          margin: 0 auto;
+        }
+        .pane.desktop {
+          max-width: 100%;
+          height: 600px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="toolbar">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        ARISE <span>Live Preview Studio</span>
+      </div>
+
+      <div class="controls">
+        <div class="segmented" role="group" aria-label="Viewport layout">
+          <button type="button" data-mode="split" class="active">Split (Both)</button>
+          <button type="button" data-mode="desktop">Desktop</button>
+          <button type="button" data-mode="mobile">Mobile</button>
+        </div>
+        <button type="button" id="reload-btn" class="btn-action">Reload both</button>
+        <button type="button" id="open-btn" class="btn-action">Open app ↗</button>
+      </div>
+    </header>
+
+    <main class="stage">
+      <section class="pane desktop" id="pane-desktop" aria-label="Desktop Preview">
+        <div class="pane-label">
+          <span><strong>Desktop</strong> · Fluid viewport</span>
+          <span id="desktop-dim">1280px+</span>
+        </div>
+        <div class="frame-shell">
+          <iframe id="frame-desktop" src="/" title="ARISE Desktop Preview"></iframe>
+        </div>
+      </section>
+
+      <section class="pane mobile" id="pane-mobile" aria-label="Mobile Preview">
+        <div class="pane-label">
+          <span><strong>Mobile</strong> · iPhone width</span>
+          <span>390 × 844</span>
+        </div>
+        <div class="frame-shell">
+          <iframe id="frame-mobile" src="/" title="ARISE Mobile Preview"></iframe>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      const modeButtons = document.querySelectorAll('[data-mode]');
+      const desktopPane = document.getElementById('pane-desktop');
+      const mobilePane = document.getElementById('pane-mobile');
+      const frameDesktop = document.getElementById('frame-desktop');
+      const frameMobile = document.getElementById('frame-mobile');
+      const desktopDim = document.getElementById('desktop-dim');
+
+      function updateDesktopDim() {
+        const w = Math.round(frameDesktop.getBoundingClientRect().width);
+        if (w > 0) desktopDim.textContent = w + 'px';
+      }
+
+      modeButtons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const mode = btn.getAttribute('data-mode');
+          modeButtons.forEach((b) => b.classList.toggle('active', b === btn));
+          desktopPane.classList.toggle('hidden', mode === 'mobile');
+          mobilePane.classList.toggle('hidden', mode === 'desktop');
+          setTimeout(updateDesktopDim, 50);
+        });
+      });
+
+      document.getElementById('reload-btn').addEventListener('click', () => {
+        frameDesktop.src = '/?t=' + Date.now();
+        frameMobile.src = '/?t=' + Date.now();
+      });
+
+      document.getElementById('open-btn').addEventListener('click', () => {
+        window.open('/', '_blank', 'noopener');
+      });
+
+      window.addEventListener('resize', updateDesktopDim);
+      setTimeout(updateDesktopDim, 120);
+    </script>
+  </body>
+</html>

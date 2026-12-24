@@ -54,7 +54,7 @@ export const HunterCommandBanner: React.FC<HunterCommandBannerProps> = ({
   return (
     <section
       aria-label="Hunter Rank Banner"
-      className="relative w-full rounded-2xl overflow-hidden border border-slate-800/80 bg-[#070b14]"
+      className="relative w-full rounded-2xl overflow-hidden bg-[#070b14]"
     >
       {/* Blended atmospheric illustration seamlessly masked into the canvas */}
       {!imgFailed && (
@@ -100,7 +100,7 @@ export const HunterCommandBanner: React.FC<HunterCommandBannerProps> = ({
                 <span className={`block font-display text-xl sm:text-3xl font-semibold leading-none ${accent.text}`}>
                   {rankTier.rank}
                 </span>
-                <span className="block text-[9px] sm:text-[10px] font-mono text-slate-400 mt-0.5">
+                <span className="block text-[10px] font-medium text-slate-400 mt-0.5">
                   Rank
                 </span>
               </div>
@@ -111,8 +111,8 @@ export const HunterCommandBanner: React.FC<HunterCommandBannerProps> = ({
                 <span className="text-sky-300 font-medium">
                   {profile.equippedTitle || 'Awakened Hunter'}
                 </span>
-                <span className="text-slate-600" aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums">
+                <span className="text-slate-500" aria-hidden="true">·</span>
+                <span className="tabular-nums">
                   {rankInfo.nextRank
                     ? `${rankInfo.levelsRemainingForNextRank} lv to ${rankInfo.nextRank.rank}-Rank`
                     : 'Apex rank'}
@@ -145,7 +145,7 @@ export const HunterCommandBanner: React.FC<HunterCommandBannerProps> = ({
             <TactileButton
               onClick={onRequestBriefing}
               disabled={aiInFlight || aiQuotaReached}
-              className="min-h-[36px] sm:min-h-[38px] px-3 sm:px-3.5 rounded-lg border border-slate-700/80 bg-[#0b1120]/85 hover:bg-slate-800/85 text-slate-100 text-xs font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
+              className="btn-secondary min-h-[38px] px-4 text-xs inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5 text-sky-300" />
               <span>{aiInFlight ? 'Thinking…' : 'Briefing'}</span>
@@ -153,14 +153,14 @@ export const HunterCommandBanner: React.FC<HunterCommandBannerProps> = ({
             <TactileButton
               onClick={onOpenShare}
               aria-label="Share hunter card"
-              className="min-h-[36px] sm:min-h-[38px] px-3 rounded-lg border border-slate-700/80 bg-[#0b1120]/85 hover:bg-slate-800/85 text-slate-200 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="btn-secondary min-h-[38px] px-4 text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Share2 className="w-3.5 h-3.5 text-slate-300" />
               <span>Share</span>
             </TactileButton>
             <TactileButton
               onClick={onOpenNewGoal}
-              className="hidden sm:inline-flex min-h-[38px] px-3.5 rounded-lg system-btn-primary text-xs font-semibold items-center gap-1.5 transition-colors cursor-pointer"
+              className="btn-primary hidden sm:inline-flex min-h-[38px] px-4 text-xs items-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>New Goal</span>
@@ -170,11 +170,11 @@ export const HunterCommandBanner: React.FC<HunterCommandBannerProps> = ({
 
         {/* Single uninterrupted luminous XP energy meter with fine vertical tick markings */}
         <div className="max-w-2xl space-y-2">
-          <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs font-mono tabular-nums">
-            <span className="text-slate-300">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs tabular-nums">
+            <span className="text-slate-300 font-mono">
               <strong className="text-slate-50 font-semibold">{lvl.xpIntoLevel.toLocaleString()}</strong>
               <span className="text-slate-400"> / {lvl.xpForThisLevel.toLocaleString()} XP</span>
-              <span className="text-slate-500"> · {profile.totalXp.toLocaleString()} total</span>
+              <span className="text-slate-400 font-sans"> · {profile.totalXp.toLocaleString()} total</span>
             </span>
             <span className="text-sky-300 font-medium">
               {rankInfo.nextRank

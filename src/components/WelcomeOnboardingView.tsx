@@ -94,7 +94,7 @@ export const WelcomeOnboardingView: React.FC<WelcomeOnboardingViewProps> = ({
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-purple-500/20 pb-5">
           <div className="space-y-1.5">
-            <p className="text-xs font-mono uppercase tracking-wider text-purple-300 flex items-center gap-1.5">
+            <p className="text-xs font-medium text-purple-300 flex items-center gap-1.5">
               <Shield className="w-3.5 h-3.5 text-sky-400" />
               <span>System Awakening</span>
             </p>
@@ -124,7 +124,7 @@ export const WelcomeOnboardingView: React.FC<WelcomeOnboardingViewProps> = ({
             )}
           </div>
 
-          <div className="w-16 h-16 rounded-2xl overflow-hidden border-2 border-purple-400/60 bg-slate-950 shrink-0 shadow-[0_0_24px_-6px_rgba(168,85,247,0.6)] self-start sm:self-center">
+          <div className="w-16 h-16 rounded-full overflow-hidden border border-slate-700/80 bg-[#060a14] shrink-0 self-start sm:self-center">
             <img
               src={selectedAvatar.imagePath}
               alt={selectedAvatar.label}
@@ -170,11 +170,11 @@ export const WelcomeOnboardingView: React.FC<WelcomeOnboardingViewProps> = ({
                     onClick={() => setAvatarId(opt.id)}
                     className={`rounded-xl p-2 text-left transition-all cursor-pointer border ${
                       selected
-                        ? 'border-purple-400/75 bg-purple-950/40 shadow-[0_0_18px_-6px_rgba(168,85,247,0.55)]'
+                        ? 'border-sky-400/70 bg-sky-500/12'
                         : 'border-slate-800 bg-slate-950/65 hover:border-sky-400/40'
                     }`}
                   >
-                    <div className="aspect-square rounded-lg overflow-hidden bg-slate-900 mb-2">
+                    <div className="aspect-square rounded-full overflow-hidden bg-[#060a14] border border-slate-800/80 mb-2">
                       <img
                         src={opt.imagePath}
                         alt={opt.label}

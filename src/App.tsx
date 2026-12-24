@@ -214,12 +214,20 @@ import { ShiftIcon } from './lib/shiftIcons';
 import { RebalanceProposalModal } from './components/RebalanceProposalModal';
 import { RecurringHabitsModal } from './components/RecurringHabitsModal';
 import { GoalUnitProgressSection } from './components/GoalUnitProgressSection';
-import { CommandNavigation, CommandTab, SIDEBAR_SPRING } from './components/CommandNavigation';
+import {
+  ACCENT_PALETTE_KEY,
+  AccentPalette,
+  CommandNavigation,
+  CommandTab,
+  MOBILE_NAV_STYLE_KEY,
+  MobileNavStyle,
+  SIDEBAR_SPRING,
+} from './components/CommandNavigation';
 import { HunterCommandBanner } from './components/HunterCommandBanner';
 import { DailyProgressPanel } from './components/DailyProgressPanel';
 import { QuestBoardSection } from './components/QuestBoardSection';
 import { HunterTopQuestsCard } from './components/HunterTopQuestsCard';
-import { WeeklyBossCard } from './components/WeeklyBossCard';
+import { DuoBossCard, WeeklyBossCard } from './components/WeeklyBossCard';
 import { WeeklyActivityCard } from './components/WeeklyActivityCard';
 import { PartnerHubView } from './components/PartnerHubView';
 import { SharedGoalsSection } from './components/SharedGoalsSection';
@@ -462,6 +470,52 @@ export default function App() {
   const materializedHabitKeysRef = useRef<Set<string>>(new Set());
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('hunter');
+  const [profileHubTab, setProfileHubTab] = useState<'status' | 'progression' | 'account' | 'options'>('status');
+  const [mobileNavStyle, setMobileNavStyle] = useState<MobileNavStyle>(() => {
+    try {
+      const saved = localStorage.getItem(MOBILE_NAV_STYLE_KEY);
+      if (saved === 'floating-orb' || saved === 'floating-capsule' || saved === 'bottom-bar') {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'floating-orb';
+  });
+  const handleChangeMobileNavStyle = (next: MobileNavStyle) => {
+    setMobileNavStyle(next);
+    try {
+      localStorage.setItem(MOBILE_NAV_STYLE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  };
+  const [accentPalette, setAccentPalette] = useState<AccentPalette>(() => {
+    try {
+      const saved = localStorage.getItem(ACCENT_PALETTE_KEY);
+      if (saved === 'shadow-cyan' || saved === 'monarch-violet' || saved === 'blood-crimson') {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'shadow-cyan';
+  });
+  const handleChangeAccentPalette = (next: AccentPalette) => {
+    setAccentPalette(next);
+    try {
+      localStorage.setItem(ACCENT_PALETTE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  };
+  useEffect(() => {
+    if (accentPalette === 'shadow-cyan') {
+      document.documentElement.removeAttribute('data-accent');
+    } else {
+      document.documentElement.setAttribute('data-accent', accentPalette);
+    }
+  }, [accentPalette]);
   const [sidebarAutoCollapse, setSidebarAutoCollapse] = useState<boolean>(() => {
     try {
       return localStorage.getItem(SIDEBAR_AUTO_COLLAPSE_KEY) === 'true';
@@ -4460,7 +4514,11 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-[100dvh] system-backdrop text-slate-100 pb-safe-page">
+      <div
+        className={`min-h-[100dvh] system-backdrop text-slate-100 ${
+          mobileNavStyle === 'bottom-bar' ? 'pb-safe-page' : 'pb-safe-floating'
+        }`}
+      >
         <CommandNavigation
           activeTab={activeTab}
           onSelectTab={setActiveTab}
@@ -4475,6 +4533,7 @@ export default function App() {
           autoCollapse={sidebarAutoCollapse}
           onToggleAutoCollapse={toggleSidebarAutoCollapse}
           onExpandedChange={setSidebarExpanded}
+          mobileNavStyle={mobileNavStyle}
           mobileTopBarRight={
             <MissedQuestRingIndicator
               variant="mobile-header"
@@ -4537,10 +4596,10 @@ export default function App() {
 
                   {(systemBriefing || briefingError) && (
                     <div
-                      className={`rounded-2xl border px-4 py-3.5 flex items-start justify-between gap-3 text-xs font-mono ${
+                      className={`rounded-2xl border px-4 py-3.5 flex items-start justify-between gap-3 text-sm ${
                         briefingError
-                          ? 'border-rose-500/45 bg-rose-950/35 text-rose-200'
-                          : 'border-sky-400/40 bg-sky-950/30 text-sky-100'
+                          ? 'border-rose-500/40 bg-rose-950/30 text-rose-100'
+                          : 'border-sky-400/35 bg-sky-950/25 text-sky-50'
                       }`}
                     >
                       <div className="space-y-1 leading-relaxed">
@@ -4575,6 +4634,7 @@ export default function App() {
                         completedCount={todayCompletedCount}
                         getTaskQuestType={getTaskQuestType}
                         onCompleteTask={handleCompleteTask}
+                        onMarkTaskMissed={handleMarkTaskMissed}
                         onOpenQuestsTab={() => {
                           setSelectedDate(todayKey);
                           setActiveTab('quests');
@@ -4585,6 +4645,23 @@ export default function App() {
                         bossState={weeklyBossState}
                         onClaimReward={handleClaimWeeklyBossReward}
                       />
+
+                      {isPaired && partnerName && (
+                        <DuoBossCard
+                          partnerName={partnerName}
+                          selfName={profile.displayName}
+                          selfDamage={weeklyBossState.damageDealt}
+                          partnerStreak={partnerMember?.currentStreak ?? 0}
+                          selfStreak={profile.currentStreak}
+                          sharedCompletedCount={
+                            sharedItems.filter(
+                              (i) => user?.uid && i.memberProgress?.[user.uid]?.completed
+                            ).length
+                          }
+                          sharedTotalCount={sharedItems.length}
+                          onOpenPartnerHub={() => setActiveTab('partner')}
+                        />
+                      )}
                     </div>
 
                     <div className="lg:col-span-5 space-y-4 sm:space-y-5">
@@ -4640,7 +4717,7 @@ export default function App() {
                 const shiftDef = resolveShiftDef(rota.settings, selectedAvail.shiftType);
                 const shiftAccent = getShiftAccentStyles(shiftDef.color);
                 return (
-                  <div className="text-xs font-mono tabular-nums text-slate-300 flex items-center gap-2">
+                  <div className="text-xs tabular-nums text-slate-300 flex items-center gap-2">
                     {!shiftDef.isUnknown && shiftDef.icon && shiftDef.icon !== 'none' ? (
                       <span
                         className="w-5 h-5 rounded-md flex items-center justify-center shrink-0"
@@ -4666,10 +4743,10 @@ export default function App() {
 
             {(systemBriefing || briefingError) && (
               <div
-                className={`rounded-2xl border px-4 py-3.5 flex items-start justify-between gap-3 text-xs font-mono ${
+                className={`rounded-2xl border px-4 py-3.5 flex items-start justify-between gap-3 text-sm ${
                   briefingError
-                    ? 'border-rose-500/45 bg-rose-950/35 text-rose-200'
-                    : 'border-sky-400/40 bg-sky-950/30 text-sky-100'
+                    ? 'border-rose-500/40 bg-rose-950/30 text-rose-100'
+                    : 'border-sky-400/35 bg-sky-950/25 text-sky-50'
                 }`}
               >
                 <div className="space-y-1 leading-relaxed">
@@ -4850,6 +4927,14 @@ export default function App() {
               onTogglePinTask={(t) => void handleTogglePinTask(t)}
               onOpenSplitTask={(t) => setSplitTargetTask(t)}
               onMarkTaskMissed={handleMarkTaskMissed}
+              onRescheduleTomorrow={(task) => {
+                if (!user) return;
+                const [y, m, d] = todayKey.split('-').map(Number);
+                const next = new Date(y, (m || 1) - 1, (d || 1) + 1);
+                const tomorrowKey = getLocalDateKey(next);
+                void rescheduleCloudTasks(user.uid, [{ taskId: task.id, scheduledDate: tomorrowKey }]);
+                showToast('Rescheduled', `Moved "${task.title}" to tomorrow.`, 'info');
+              }}
               onDeleteTask={handleDeleteTask}
               onOpenPlanner={() => setPlannerOpen(true)}
               getTaskQuestType={getTaskQuestType}
@@ -4887,8 +4972,11 @@ export default function App() {
               onClose={() => {}}
               todayKey={todayKey}
               rota={rota}
+              selfName={profile.displayName}
+              selfAvatarId={normalizeAvatarId(profile.avatarId)}
               partnerRota={partnerRota}
               partnerName={partnerName}
+              partnerAvatarId={partnerMember?.avatarId}
               sharedQuests={sharedItems.filter(
                 (item) =>
                   item.kind === 'shared_quest' ||
@@ -5303,76 +5391,131 @@ export default function App() {
           </motion.div>
         )}
 
-        {/* TAB 6: PROFILE, AVATAR, RANKS, BADGES, NOTIFICATIONS & CLOUD SYNC */}
+        {/* TAB 6: UNIFIED PROFILE HUB (Status, Progression, Account, App Options) */}
         {activeTab === 'profile' && (
           <motion.div
             key="tab-profile"
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0, transition: tabEnterTransition }}
             exit={{ opacity: 0, y: -6, transition: tabExitTransition }}
-            className="max-w-[1360px] mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-8 space-y-4 sm:space-y-5"
+            className="max-w-[1360px] mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-8 space-y-6"
           >
-            <div>
-              <h1 className="font-display text-2xl font-semibold text-slate-50 tracking-tight">
-                Profile
-              </h1>
-              <p className="text-sm text-slate-400 mt-0.5">
-                Full status breakdown, hunter settings, badges, notifications, and cloud sync.
-              </p>
+            <div className="space-y-4">
+              <div>
+                <h1 className="font-display text-2xl font-semibold text-slate-50 tracking-tight">
+                  Profile
+                </h1>
+                <p className="text-sm text-slate-400 mt-0.5">
+                  Status overview, progression records, account settings, and app options.
+                </p>
+              </div>
+
+              <div
+                role="tablist"
+                aria-label="Profile Sections"
+                className="flex items-center gap-1 sm:gap-2 overflow-x-auto ios-scroll-strip border-b border-slate-800/80 -mx-1 px-1"
+              >
+                {(
+                  [
+                    { id: 'status', label: 'Status' },
+                    { id: 'progression', label: 'Progression' },
+                    { id: 'account', label: 'Account' },
+                    { id: 'options', label: 'App Options' },
+                  ] as const
+                ).map((tab) => {
+                  const active = profileHubTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setProfileHubTab(tab.id)}
+                      className={`min-h-[42px] px-3 sm:px-4 text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
+                        active
+                          ? 'text-slate-50 font-semibold border-sky-400'
+                          : 'text-slate-400 border-transparent hover:text-slate-200'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <FullHunterCard
-              profile={profile}
-              tasks={tasks}
-              goals={goals}
-              todayCompletedCount={todayCompletedCount}
-              todayTotalCount={todayAllTasks.length}
-              isCloudMode={isCloudMode}
-              authReady={authReady}
-              aiInFlight={aiInFlight}
-              aiQuotaReached={aiQuotaReached}
-              pulsedStat={pulsedStat}
-              onOpenProfile={() => setActiveTab('profile')}
-              onRequestBriefing={handleRequestBriefing}
-              onOpenEodCheckIn={handleQuickPushTest}
-              onRunMonthlyEvaluation={() => void handleRunMonthlyEvaluationManual()}
-              onSignIn={handleSignIn}
-              onOpenShare={() => setShareOpen(true)}
-              onEquipTitle={(newTitle) =>
-                void handleUpdateSettings({
-                  displayName: profile.displayName,
-                  equippedTitle: newTitle,
-                  avatarId: normalizeAvatarId(profile.avatarId),
-                  notificationPrefs: profile.notificationPrefs,
-                })
-              }
-              onOpenPenaltyModal={() => setPenaltyModalOpen(true)}
-            />
-            <ProfileBadgesView
-              profile={profile}
-              notificationPrefs={profile.notificationPrefs}
-              pushSchedule={webPushSchedule}
-              isCloudSignedIn={isCloudMode}
-              isAnonymousSession={isAnonymousSession}
-              userEmail={authUserEmail}
-              onSignIn={handleSignIn}
-              onStartLocally={handleStartLocallyInApp}
-              onSignInWithEmail={handleSignInWithEmail}
-              onSignUpWithEmail={handleSignUpWithEmail}
-              onLinkWithEmail={handleLinkWithEmail}
-              onLinkWithGoogle={handleLinkWithGoogle}
-              onSignOut={handleSignOut}
-              onUpdateSettings={handleUpdateSettings}
-              onTriggerTestAlert={(t, d) => showToast(t, d, 'info')}
-              onTriggerEodCheckIn={() => setEodModalOpen(true)}
-              onResetProgress={handleResetProgress}
-              onUpdatePartnerTaskBank={handleUpdatePartnerTaskBank}
-              evaluations={evaluations}
-              onRunMonthlyEvaluation={handleRunMonthlyEvaluationManual}
-              onAcceptEvaluationBossQuest={handleAcceptEvaluationBossQuest}
-              aiBusy={aiInFlight}
-              lastAIProvider={lastAIProvider}
-              aiQuota={aiQuota}
-            />
+
+            {profileHubTab === 'status' && (
+              <FullHunterCard
+                profile={profile}
+                tasks={tasks}
+                goals={goals}
+                todayCompletedCount={todayCompletedCount}
+                todayTotalCount={todayAllTasks.length}
+                isCloudMode={isCloudMode}
+                authReady={authReady}
+                aiInFlight={aiInFlight}
+                aiQuotaReached={aiQuotaReached}
+                pulsedStat={pulsedStat}
+                onOpenProfile={() => setProfileHubTab('account')}
+                onRequestBriefing={handleRequestBriefing}
+                onOpenEodCheckIn={handleQuickPushTest}
+                onRunMonthlyEvaluation={() => void handleRunMonthlyEvaluationManual()}
+                onSignIn={handleSignIn}
+                onOpenShare={() => setShareOpen(true)}
+                onEquipTitle={(newTitle) =>
+                  void handleUpdateSettings({
+                    displayName: profile.displayName,
+                    equippedTitle: newTitle,
+                    avatarId: normalizeAvatarId(profile.avatarId),
+                    notificationPrefs: profile.notificationPrefs,
+                  })
+                }
+                onOpenPenaltyModal={() => setPenaltyModalOpen(true)}
+              />
+            )}
+
+            {profileHubTab !== 'status' && (
+              <ProfileBadgesView
+                hideCategorySwitcher
+                controlledCategory={
+                  profileHubTab === 'progression'
+                    ? 'progression'
+                    : profileHubTab === 'account'
+                      ? 'profile'
+                      : 'settings'
+                }
+                mobileNavStyle={mobileNavStyle}
+                onChangeMobileNavStyle={handleChangeMobileNavStyle}
+                accentPalette={accentPalette}
+                onChangeAccentPalette={handleChangeAccentPalette}
+                sidebarAutoCollapse={sidebarAutoCollapse}
+                onToggleSidebarAutoCollapse={toggleSidebarAutoCollapse}
+                profile={profile}
+                notificationPrefs={profile.notificationPrefs}
+                pushSchedule={webPushSchedule}
+                isCloudSignedIn={isCloudMode}
+                isAnonymousSession={isAnonymousSession}
+                userEmail={authUserEmail}
+                onSignIn={handleSignIn}
+                onStartLocally={handleStartLocallyInApp}
+                onSignInWithEmail={handleSignInWithEmail}
+                onSignUpWithEmail={handleSignUpWithEmail}
+                onLinkWithEmail={handleLinkWithEmail}
+                onLinkWithGoogle={handleLinkWithGoogle}
+                onSignOut={handleSignOut}
+                onUpdateSettings={handleUpdateSettings}
+                onTriggerTestAlert={(t, d) => showToast(t, d, 'info')}
+                onTriggerEodCheckIn={() => setEodModalOpen(true)}
+                onResetProgress={handleResetProgress}
+                onUpdatePartnerTaskBank={handleUpdatePartnerTaskBank}
+                evaluations={evaluations}
+                onRunMonthlyEvaluation={handleRunMonthlyEvaluationManual}
+                onAcceptEvaluationBossQuest={handleAcceptEvaluationBossQuest}
+                aiBusy={aiInFlight}
+                lastAIProvider={lastAIProvider}
+                aiQuota={aiQuota}
+              />
+            )}
           </motion.div>
         )}
             </AnimatePresence>
@@ -5398,8 +5541,11 @@ export default function App() {
         onClose={() => setShiftCalendarOpen(false)}
         todayKey={todayKey}
         rota={rota}
+        selfName={profile.displayName}
+        selfAvatarId={normalizeAvatarId(profile.avatarId)}
         partnerRota={partnerRota}
         partnerName={partnerName}
+        partnerAvatarId={partnerMember?.avatarId}
         sharedQuests={sharedItems.filter(
           (item) =>
             item.kind === 'shared_quest' ||

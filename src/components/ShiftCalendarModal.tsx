@@ -13,7 +13,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { DailyTask } from '../lib/systemEngine';
+import { AvatarId, DailyTask, getAvatarOption } from '../lib/systemEngine';
 import { SharedPartnerItem } from '../lib/partnerStore';
 import {
   cloneRotaSettings,
@@ -54,8 +54,11 @@ interface ShiftCalendarModalProps {
   onClose: () => void;
   todayKey: string;
   rota: ShiftRotaState;
+  selfName?: string | null;
+  selfAvatarId?: AvatarId;
   partnerRota?: ShiftRotaState | null;
   partnerName?: string | null;
+  partnerAvatarId?: AvatarId;
   sharedQuests?: SharedPartnerItem[];
   currentUid?: string | null;
   tasks?: DailyTask[];
@@ -169,8 +172,11 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
   onClose,
   todayKey,
   rota,
+  selfName = 'You',
+  selfAvatarId,
   partnerRota = null,
   partnerName = null,
+  partnerAvatarId,
   sharedQuests = [],
   currentUid = null,
   tasks = [],
@@ -835,7 +841,7 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
               className={cn(
                 'h-9 px-2.5 sm:px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer',
                 mode === 'manage'
-                  ? 'border-violet-400/75 bg-violet-500/20 text-violet-100 shadow-[0_0_16px_-4px_rgba(168,85,247,0.6)]'
+                  ? 'border-violet-400/60 bg-violet-500/18 text-violet-100'
                   : 'border-slate-800/90 bg-slate-900/75 text-slate-300 hover:border-violet-400/45 hover:text-violet-100'
               )}
             >
@@ -857,69 +863,110 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
         </div>
       </header>
 
-      {/* Paired Shared | Yours | Partner Filter Bar */}
-      {isPaired && mode !== 'manage' && (
-        <div className="px-3 sm:px-5 py-1.5 border-b border-slate-800/75 bg-[#050914]/95 flex items-center justify-between gap-2 shrink-0 select-none">
-          <div
-            role="tablist"
-            aria-label="Rota owner filter"
-            className="inline-flex items-center rounded-xl border border-slate-800/90 bg-slate-950/85 p-0.5"
-          >
-            {(
-              [
-                { id: 'shared', label: 'Shared' },
-                { id: 'yours', label: 'Yours' },
-                { id: 'partner', label: partnerName || 'Partner' },
-              ] as const
-            ).map((opt) => {
-              const active = effectiveRotaFilter === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setRotaFilter(opt.id)}
+      {/* Paired Avatar Toggle Bar (replaces bulky slider/buttons) */}
+      {isPaired && mode !== 'manage' && (() => {
+        const showSelf = effectiveRotaFilter === 'shared' || effectiveRotaFilter === 'yours';
+        const showPartner = effectiveRotaFilter === 'shared' || effectiveRotaFilter === 'partner';
+        const selfAvatar = selfAvatarId ? getAvatarOption(selfAvatarId) : null;
+        const partnerAvatar = partnerAvatarId ? getAvatarOption(partnerAvatarId) : null;
+        const selfInitial = ((selfName || 'Y').trim().charAt(0) || 'Y').toUpperCase();
+
+        const toggleSelf = () => {
+          if (effectiveRotaFilter === 'shared') setRotaFilter('partner');
+          else if (effectiveRotaFilter === 'partner') setRotaFilter('shared');
+        };
+        const togglePartner = () => {
+          if (effectiveRotaFilter === 'shared') setRotaFilter('yours');
+          else if (effectiveRotaFilter === 'yours') setRotaFilter('shared');
+        };
+
+        return (
+          <div className="px-3 sm:px-5 py-1.5 border-b border-slate-800/65 bg-[#050914]/90 flex items-center justify-between gap-3 shrink-0 select-none">
+            <div className="flex items-center gap-2" role="group" aria-label="Toggle partner rotas">
+              <button
+                type="button"
+                aria-pressed={showSelf}
+                onClick={toggleSelf}
+                title={showSelf ? 'Hide your rota' : 'Show your rota'}
+                className={cn(
+                  'group flex items-center gap-1.5 pr-2.5 pl-0.5 py-0.5 rounded-full border transition-all cursor-pointer',
+                  showSelf
+                    ? 'border-sky-400/65 bg-sky-500/12 text-sky-100'
+                    : 'border-slate-800 bg-transparent text-slate-500 opacity-55 hover:opacity-85'
+                )}
+              >
+                <span
                   className={cn(
-                    'relative h-7 px-2.5 sm:px-3 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap max-w-[110px] truncate',
-                    active
-                      ? opt.id === 'partner'
-                        ? 'text-violet-100 bg-violet-500/22 border border-violet-400/45'
-                        : 'text-sky-100 bg-sky-500/20 border border-sky-400/40'
-                      : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                    'relative w-6 h-6 rounded-full overflow-hidden flex items-center justify-center shrink-0 ring-2 transition-colors',
+                    showSelf ? 'ring-sky-400 bg-sky-950' : 'ring-slate-700 bg-slate-900'
                   )}
                 >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
+                  {selfAvatar ? (
+                    <img
+                      src={selfAvatar.imagePath}
+                      alt={selfName || 'You'}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <span className="text-[10px] font-bold text-sky-200">{selfInitial}</span>
+                  )}
+                </span>
+                <span className="text-[11px] font-medium whitespace-nowrap">You</span>
+              </button>
 
-          <div className="flex items-center gap-3 text-[11px] font-mono text-slate-400 min-w-0 truncate">
-            {effectiveRotaFilter === 'shared' ? (
-              <>
-                <span className="inline-flex items-center gap-1.5 shrink-0">
-                  <span className="w-2 h-2 rounded-full bg-sky-400" />
-                  <span className="text-slate-300">You</span>
-                </span>
-                <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
-                  <span className="w-2 h-2 rounded-full bg-violet-400 shrink-0" />
-                  <span className="text-violet-200 truncate">{partnerName}</span>
-                </span>
-                {mode === 'paint' && (
-                  <span className="hidden md:inline text-sky-300">· Painting your rota</span>
+              <button
+                type="button"
+                aria-pressed={showPartner}
+                onClick={togglePartner}
+                title={showPartner ? `Hide ${partnerName}'s rota` : `Show ${partnerName}'s rota`}
+                className={cn(
+                  'group flex items-center gap-1.5 pr-2.5 pl-0.5 py-0.5 rounded-full border transition-all cursor-pointer max-w-[140px]',
+                  showPartner
+                    ? 'border-violet-400/65 bg-violet-500/14 text-violet-100'
+                    : 'border-slate-800 bg-transparent text-slate-500 opacity-55 hover:opacity-85'
                 )}
-              </>
-            ) : effectiveRotaFilter === 'partner' ? (
-              <span className="text-violet-300 truncate">
-                Viewing {partnerName}&apos;s rota · read-only
-              </span>
-            ) : (
-              <span className="text-slate-400 hidden sm:inline">Your rota only</span>
-            )}
+              >
+                <span
+                  className={cn(
+                    'relative w-6 h-6 rounded-full overflow-hidden flex items-center justify-center shrink-0 ring-2 transition-colors',
+                    showPartner ? 'ring-violet-400 bg-violet-950' : 'ring-slate-700 bg-slate-900'
+                  )}
+                >
+                  {partnerAvatar ? (
+                    <img
+                      src={partnerAvatar.imagePath}
+                      alt={partnerName || 'Partner'}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <span className="text-[10px] font-bold text-violet-200">{partnerInitial}</span>
+                  )}
+                </span>
+                <span className="text-[11px] font-medium truncate">
+                  {partnerName || 'Partner'}
+                </span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 text-[11px] text-slate-400 min-w-0 truncate">
+              {effectiveRotaFilter === 'shared' ? (
+                <span className="inline-flex items-center gap-1.5 text-slate-300 truncate">
+                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-violet-400 -ml-1 shrink-0" />
+                  <span className="hidden sm:inline">Shared view</span>
+                  {mode === 'paint' && (
+                    <span className="hidden md:inline text-sky-300">· Editing yours</span>
+                  )}
+                </span>
+              ) : effectiveRotaFilter === 'partner' ? (
+                <span className="text-violet-300 truncate">Read-only</span>
+              ) : (
+                <span className="hidden sm:inline text-slate-400">Yours only</span>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Main Content Area */}
       <AnimatePresence mode="wait" initial={false}>
@@ -1082,7 +1129,7 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
                               <div className="flex items-baseline gap-1.5">
                                 <span
                                   className={cn(
-                                    'font-mono text-[11px] uppercase tracking-wider font-semibold',
+                                    'text-[11px] font-semibold',
                                     isToday ? 'text-violet-300' : 'text-slate-400'
                                   )}
                                 >
@@ -1106,7 +1153,7 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
                             <div className="space-y-1.5">
                               {/* You row */}
                               <div className="space-y-0.5">
-                                <span className="block text-[9px] font-mono uppercase tracking-wider text-sky-300/90">
+                                <span className="block text-[10px] font-medium text-sky-300/90">
                                   You
                                 </span>
                                 {!ownDef.isUnknown ? (
@@ -1136,7 +1183,7 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
 
                               {/* Partner row */}
                               <div className="space-y-0.5">
-                                <span className="block text-[9px] font-mono uppercase tracking-wider text-violet-300/90 truncate">
+                                <span className="block text-[10px] font-medium text-violet-300/90 truncate">
                                   {partnerName}
                                 </span>
                                 {!pDef.isUnknown ? (
@@ -1292,7 +1339,7 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
                               : cell.isWeekend
                                 ? 'bg-[#050811] hover:bg-[#0c1324]'
                                 : 'bg-[#070b15] hover:bg-[#0f172b]',
-                          !cell.inMonth && 'opacity-40'
+                          !cell.inMonth && 'opacity-55'
                         )}
                       >
                         {/* Active Selection / Today hairline indicator */}
@@ -1320,7 +1367,7 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
                                   ? 'text-[11px] sm:text-xs font-semibold text-slate-100 whitespace-nowrap py-0.5'
                                   : cell.inMonth
                                     ? 'text-xs sm:text-sm font-medium text-slate-300 group-hover:text-white py-0.5'
-                                    : 'text-xs sm:text-sm font-normal text-slate-500 py-0.5'
+                                    : 'text-xs sm:text-sm font-normal text-slate-400 py-0.5'
                             )}
                           >
                             {isToday
@@ -1337,31 +1384,35 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
                           )}
                         </div>
 
-                        {/* Shift Strip(s) */}
+                        {/* Shift Strip(s) — crisp color-coded identity dots in Shared view */}
                         {effectiveRotaFilter === 'shared' ? (
                           <div className="w-full flex flex-col gap-0.5 sm:gap-1 min-w-0">
                             {!ownDef.isUnknown && (
                               <div
-                                className="w-full rounded-[4px] sm:rounded-[5px] flex items-center gap-1 px-1 sm:px-1.5 py-[1.5px] sm:py-0.5 min-w-0 overflow-hidden"
+                                className="w-full rounded-full flex items-center gap-1 px-1.5 py-[1.5px] sm:py-0.5 min-w-0 overflow-hidden"
                                 style={ownAccent.pillStyle}
+                                title={`You: ${ownDef.label}`}
                               >
-                                <span className="text-[8px] sm:text-[9px] font-mono font-bold uppercase opacity-80 shrink-0">
-                                  Y
-                                </span>
-                                <span className="text-[9px] sm:text-[10px] lg:text-[11px] font-bold leading-tight truncate">
+                                <span
+                                  className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-sky-400 ring-1 ring-black/40 shrink-0"
+                                  aria-hidden="true"
+                                />
+                                <span className="text-[9px] sm:text-[10px] lg:text-[11px] font-semibold leading-tight truncate">
                                   {ownDef.shortLabel}
                                 </span>
                               </div>
                             )}
                             {!pDef.isUnknown && (
                               <div
-                                className="w-full rounded-[4px] sm:rounded-[5px] flex items-center gap-1 px-1 sm:px-1.5 py-[1.5px] sm:py-0.5 min-w-0 overflow-hidden ring-1 ring-inset ring-violet-300/40"
+                                className="w-full rounded-full flex items-center gap-1 px-1.5 py-[1.5px] sm:py-0.5 min-w-0 overflow-hidden ring-1 ring-inset ring-violet-300/45"
                                 style={pAccent.pillStyle}
+                                title={`${partnerName || 'Partner'}: ${pDef.label}`}
                               >
-                                <span className="text-[8px] sm:text-[9px] font-mono font-bold uppercase opacity-85 shrink-0">
-                                  {partnerInitial}
-                                </span>
-                                <span className="text-[9px] sm:text-[10px] lg:text-[11px] font-bold leading-tight truncate">
+                                <span
+                                  className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-violet-400 ring-1 ring-black/40 shrink-0"
+                                  aria-hidden="true"
+                                />
+                                <span className="text-[9px] sm:text-[10px] lg:text-[11px] font-semibold leading-tight truncate">
                                   {pDef.shortLabel}
                                 </span>
                               </div>
@@ -1461,8 +1512,10 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
             {/* Subtle Month Summary & Totals Strip tucked BELOW the calendar */}
             <div
               className={cn(
-                'px-3 sm:px-5 py-2 border-t border-slate-800/75 bg-[#050914]/95 flex items-center gap-2 overflow-x-auto ios-scroll-strip shrink-0 text-[11px] font-mono tabular-nums',
-                embedded && 'pr-20 md:pr-24'
+                'px-3 sm:px-5 pt-2.5 border-t border-slate-800/75 bg-[#050914]/95 flex flex-wrap items-center gap-2 shrink-0 text-[11px] font-mono tabular-nums',
+                embedded
+                  ? 'pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:pb-2.5 pr-20 md:pr-24'
+                  : 'pb-2.5'
               )}
             >
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2.5 py-0.5 text-sky-100 shrink-0">
@@ -1501,7 +1554,7 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
               {monthSummary.blank > 0 && (
                 <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/60 px-2 py-0.5 text-slate-400 shrink-0">
                   <span className="font-semibold text-slate-200">{monthSummary.blank}</span>
-                  <span>Blank</span>
+                  <span>Unset</span>
                 </span>
               )}
               {mode === 'view' && (
@@ -1705,7 +1758,7 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
                   onClick={() => void handleFinishPaint()}
                   aria-label={hasUnsavedChanges ? 'Save rotas and finish painting' : 'Finish painting'}
                   title={hasUnsavedChanges ? 'Save rotas & stop painting' : 'Done painting'}
-                  className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 bg-sky-400 text-slate-950 hover:bg-sky-300 disabled:opacity-60 shadow-[0_0_16px_-3px_rgba(56,189,248,0.8)] cursor-pointer transition-colors"
+                  className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 bg-sky-400 text-slate-950 hover:bg-sky-300 disabled:opacity-60 cursor-pointer transition-colors"
                 >
                   {isSaving ? (
                     <span className="w-4 h-4 rounded-full border-2 border-slate-950/35 border-t-slate-950 animate-spin" />

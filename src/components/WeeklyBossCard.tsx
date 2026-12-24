@@ -76,10 +76,8 @@ export const WeeklyBossCard: React.FC<WeeklyBossCardProps> = ({
   return (
     <section
       aria-label="Weekly Raid Boss"
-      className={`command-card rounded-2xl p-4 sm:p-6 space-y-4 border ${
-        bossState.defeated
-          ? 'border-emerald-500/35'
-          : accent.border
+      className={`border-t pt-5 space-y-4 ${
+        bossState.defeated ? 'border-emerald-500/45' : 'border-slate-800/75'
       }`}
     >
       {/* Top Row: Boss Identity + Remaining Days */}
@@ -104,7 +102,7 @@ export const WeeklyBossCard: React.FC<WeeklyBossCardProps> = ({
               <h2 className="font-display text-base font-semibold text-slate-100 truncate">
                 {bossState.boss.name}
               </h2>
-              <span className="text-[11px] font-mono text-slate-400 shrink-0">
+              <span className="text-[11px] font-medium text-slate-400 shrink-0">
                 Weekly Raid
               </span>
             </div>
@@ -114,11 +112,11 @@ export const WeeklyBossCard: React.FC<WeeklyBossCardProps> = ({
           </div>
         </div>
 
-        <span className="font-mono text-xs tabular-nums text-slate-400 shrink-0 pt-0.5">
+        <span className="text-xs tabular-nums text-slate-400 shrink-0 pt-0.5">
           {bossState.defeated
             ? bossState.claimed
               ? 'Cleared'
-              : 'Defeated!'
+              : 'Defeated'
             : `${bossState.daysLeftInWeek}d left`}
         </span>
       </div>
@@ -166,12 +164,14 @@ export const WeeklyBossCard: React.FC<WeeklyBossCardProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-400">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums text-slate-400">
           <span className="inline-flex items-center gap-1.5">
-            <Swords className="w-3.5 h-3.5 text-slate-500" />
+            <Swords className="w-3.5 h-3.5 text-slate-400" />
+            <span className="font-mono">
+              {bossState.damageDealt.toLocaleString()} DMG
+            </span>
             <span>
-              {bossState.damageDealt.toLocaleString()} DMG · {bossState.hitsCount}{' '}
-              {bossState.hitsCount === 1 ? 'quest' : 'quests'}
+              · {bossState.hitsCount} {bossState.hitsCount === 1 ? 'quest' : 'quests'}
             </span>
           </span>
           <span className="inline-flex items-center gap-1.5 text-slate-300">
@@ -189,7 +189,7 @@ export const WeeklyBossCard: React.FC<WeeklyBossCardProps> = ({
           lift
           disabled={claiming}
           onClick={() => void handleClaim()}
-          className="w-full min-h-[42px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
+          className="btn-primary w-full min-h-[42px] text-xs inline-flex items-center justify-center gap-2 cursor-pointer"
         >
           <Sparkles className="w-4 h-4" />
           <span>
@@ -199,6 +199,116 @@ export const WeeklyBossCard: React.FC<WeeklyBossCardProps> = ({
           </span>
         </TactileButton>
       )}
+    </section>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/* Shared Duo Raid Boss (shown alongside Solo Boss when paired with a partner) */
+/* -------------------------------------------------------------------------- */
+interface DuoBossCardProps {
+  partnerName: string;
+  selfName: string;
+  selfDamage: number;
+  partnerStreak: number;
+  selfStreak: number;
+  sharedCompletedCount: number;
+  sharedTotalCount: number;
+  onOpenPartnerHub: () => void;
+}
+
+export const DuoBossCard: React.FC<DuoBossCardProps> = ({
+  partnerName,
+  selfName,
+  selfDamage,
+  partnerStreak,
+  selfStreak,
+  sharedCompletedCount,
+  sharedTotalCount,
+  onOpenPartnerHub,
+}) => {
+  const maxHp = 600;
+  const partnerBonusDmg = Math.min(280, partnerStreak * 25 + sharedCompletedCount * 35);
+  const totalDmg = selfDamage + partnerBonusDmg;
+  const remainingHp = Math.max(0, maxHp - totalDmg);
+  const remainingPct = Math.round((remainingHp / maxHp) * 100);
+  const dealtPct = Math.min(100, Math.round((totalDmg / maxHp) * 100));
+  const defeated = remainingHp === 0;
+
+  return (
+    <section
+      aria-label="Shared Duo Raid Boss"
+      className={`border-t pt-5 space-y-3.5 ${
+        defeated ? 'border-emerald-500/45' : 'border-violet-500/35'
+      }`}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-xl border border-violet-400/35 bg-violet-500/12 text-violet-300 flex items-center justify-center shrink-0">
+            <Skull className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="font-display text-base font-semibold text-slate-100 truncate">
+                Monarch&apos;s Vanguard
+              </h2>
+              <span className="text-[11px] font-medium text-violet-300 shrink-0">
+                Duo Raid
+              </span>
+            </div>
+            <p className="text-xs text-slate-400 truncate">
+              Co-op boss with {partnerName}
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onOpenPartnerHub}
+          className="text-xs font-medium text-violet-300 hover:text-violet-200 transition-colors cursor-pointer shrink-0"
+        >
+          Partner hub
+        </button>
+      </div>
+
+      <div className="space-y-2">
+        <div className="flex items-baseline justify-between gap-2 text-xs font-mono tabular-nums">
+          <span className={defeated ? 'text-emerald-300 font-semibold' : 'text-violet-300 font-semibold'}>
+            {defeated ? '0 HP · Duo Victory' : `${remainingHp} / ${maxHp} HP`}
+          </span>
+          <span className="text-slate-400">{dealtPct}% dealt</span>
+        </div>
+
+        <div
+          role="progressbar"
+          aria-label="Duo boss remaining HP"
+          aria-valuenow={remainingPct}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          className="relative h-2.5 w-full rounded-[4px] bg-slate-900/95 border border-slate-800 overflow-hidden"
+        >
+          <motion.div
+            initial={false}
+            animate={{ scaleX: remainingPct / 100 }}
+            transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+            style={{
+              transformOrigin: '0% 50%',
+              background: 'linear-gradient(90deg, #5b21b6 0%, #a78bfa 60%, #e879f9 100%)',
+            }}
+            className="h-full w-full"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums text-slate-400">
+          <span>
+            {selfName} <span className="font-mono text-slate-200">{selfStreak}d</span> ·{' '}
+            {partnerName} <span className="font-mono text-violet-200">{partnerStreak}d</span>
+          </span>
+          <span className="font-mono text-slate-300">
+            {sharedCompletedCount}/{sharedTotalCount} shared cleared
+          </span>
+        </div>
+      </div>
     </section>
   );
 };

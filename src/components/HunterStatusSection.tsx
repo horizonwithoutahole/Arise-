@@ -135,9 +135,9 @@ export const FullHunterCard: React.FC<FullHunterCardProps> = ({
           <h2 className="font-display text-xl sm:text-2xl font-semibold tracking-tight text-slate-50 leading-tight">
             Status window
           </h2>
-          <p className="text-xs font-mono text-slate-400 mt-1 truncate">
-            Arise System <span className="mx-1 text-slate-600">·</span> Hunter ID{' '}
-            <span className="text-slate-300 tabular-nums">{hunterId}</span>
+          <p className="text-xs text-slate-400 mt-1 truncate">
+            Arise System <span className="mx-1 text-slate-500">·</span> Hunter ID{' '}
+            <span className="font-mono text-slate-300 tabular-nums">{hunterId}</span>
           </p>
         </div>
 
@@ -145,10 +145,10 @@ export const FullHunterCard: React.FC<FullHunterCardProps> = ({
           type="button"
           onClick={() => setBreakdownOpen(true)}
           aria-label={`View attribute breakdown. Total level ${totalAttrLevel}`}
-          className="status-pill-gradient min-h-[40px] px-3.5 py-2 rounded-lg inline-flex items-center gap-2 text-xs font-mono font-medium text-slate-100 hover:border-sky-400/50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="btn-secondary min-h-[38px] px-3.5 py-2 rounded-lg inline-flex items-center gap-2 text-xs whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Sparkles className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-          <span className="tabular-nums">Total Lv {totalAttrLevel}</span>
+          <span className="font-mono tabular-nums">Total Lv {totalAttrLevel}</span>
         </button>
       </div>
 
@@ -182,8 +182,8 @@ export const FullHunterCard: React.FC<FullHunterCardProps> = ({
       {/* SUB-TAB 1: STATUS (Default View Matching Mockup) */}
       {subTab === 'status' && (
         <div className="space-y-4">
-          {/* Hero Identity Card */}
-          <section className="status-hero-frame rounded-2xl p-4 sm:p-5">
+          {/* Hero Identity (open gradient band, no heavy box) */}
+          <section className="status-hero-frame py-5 sm:py-6 px-1 sm:px-2">
             <div className="flex items-center gap-4 sm:gap-5">
               {/* Hexagonal Avatar Frame (iOS Safari Safe) */}
               <button
@@ -285,18 +285,18 @@ export const FullHunterCard: React.FC<FullHunterCardProps> = ({
             </div>
           </section>
 
-          {/* Auto-Leveling Attributes Grid (NO unallocated points, NO +/- buttons) */}
-          <section className="rounded-2xl border border-[#2a3655] bg-[#131a29]/85 p-4 sm:p-5 space-y-3.5">
+          {/* Auto-Leveling Attributes (open hairline rows, zero nested boxes) */}
+          <section className="border-t border-slate-800/70 pt-5 space-y-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="text-xs sm:text-sm font-bold uppercase tracking-[0.14em] text-slate-100">
+              <h2 className="font-display text-base font-semibold text-slate-100">
                 Attributes
               </h2>
-              <span className="text-[11px] sm:text-xs text-slate-400">
+              <span className="text-xs text-slate-400">
                 Auto-leveled by completed quests
               </span>
             </div>
 
-            <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-5">
               {ATTRIBUTE_KEYS.map((key) => {
                 const def = ATTRIBUTE_DEFINITIONS[key];
                 const state = attrs[key];
@@ -306,31 +306,30 @@ export const FullHunterCard: React.FC<FullHunterCardProps> = ({
                 return (
                   <div
                     key={key}
-                    className={`rounded-xl border ${def.borderClass} ${def.activeGlowClass} bg-[#0e1423]/92 p-3 sm:p-3.5 space-y-2.5 transition-all ${
-                      isPulsing ? 'stat-level-pulse ring-1 ring-sky-400/60' : ''
+                    className={`pb-4 border-b border-slate-800/60 space-y-2 transition-all ${
+                      isPulsing ? 'stat-level-pulse rounded-lg' : ''
                     }`}
                   >
-                    <div className="flex items-start gap-2.5">
+                    <div className="flex items-center gap-3">
                       <div
-                        className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 ${def.softBgClass}`}
+                        className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${def.softBgClass}`}
                       >
-                        {getAttributeIcon(key, 'w-[18px] h-[18px]')}
+                        {getAttributeIcon(key, 'w-[16px] h-[16px]')}
                       </div>
 
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-1">
-                          <h3 className="text-[11px] sm:text-xs font-bold uppercase tracking-[0.06em] text-slate-100 truncate">
-                            {def.label} ({def.shortLabel})
+                        <div className="flex items-baseline justify-between gap-2">
+                          <h3 className="text-xs font-semibold text-slate-100 truncate">
+                            {def.label}{' '}
+                            <span className="text-slate-400 font-normal">({def.shortLabel})</span>
                           </h3>
-                        </div>
-                        <div className="flex items-baseline justify-between gap-1 mt-0.5 font-mono tabular-nums">
-                          <span className="text-xs sm:text-sm font-semibold text-slate-200">
+                          <span className="font-mono text-xs font-semibold text-slate-200 tabular-nums whitespace-nowrap shrink-0">
                             Lv {state.level}
                           </span>
-                          <span className="text-[11px] text-slate-400 whitespace-nowrap">
-                            {state.xp} / {STAT_XP_PER_LEVEL} XP
-                          </span>
                         </div>
+                        <p className="font-mono text-[11px] text-slate-400 tabular-nums mt-0.5">
+                          {state.xp} / {STAT_XP_PER_LEVEL} XP
+                        </p>
                       </div>
                     </div>
 
@@ -373,22 +372,22 @@ export const FullHunterCard: React.FC<FullHunterCardProps> = ({
             </div>
           </section>
 
-          {/* Active Skills / Buffs Strip */}
-          <section className="rounded-2xl border border-[#2a3655] bg-[#131a29]/85 p-4 sm:p-5 space-y-3">
+          {/* Active Skills / Buffs Strip (open hairline columns) */}
+          <section className="border-t border-slate-800/70 pt-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xs sm:text-sm font-bold uppercase tracking-[0.14em] text-slate-100">
-                Active Skills / Buffs
+              <h2 className="font-display text-base font-semibold text-slate-100">
+                Active Skills &amp; Buffs
               </h2>
               <button
                 type="button"
                 onClick={() => setSubTab('skills')}
-                className="text-[11px] font-medium text-sky-300 hover:text-sky-200 transition-colors cursor-pointer"
+                className="text-xs font-medium text-sky-300 hover:text-sky-200 transition-colors cursor-pointer"
               >
                 View all
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-800/65">
               {featuredSkills.map((skill) => {
                 const iconColor =
                   skill.accent === 'emerald'
@@ -403,8 +402,8 @@ export const FullHunterCard: React.FC<FullHunterCardProps> = ({
                     key={skill.id}
                     type="button"
                     onClick={() => setSubTab('skills')}
-                    className={`text-left rounded-xl border border-[#2a3655] bg-[#0e1422]/90 px-3.5 py-3 space-y-1 hover:border-sky-400/50 transition-colors cursor-pointer ${
-                      skill.unlocked ? '' : 'opacity-70'
+                    className={`text-left py-3 sm:py-1 sm:px-4 first:sm:pl-0 last:sm:pr-0 space-y-1 hover:opacity-100 transition-opacity cursor-pointer ${
+                      skill.unlocked ? '' : 'opacity-75'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -416,27 +415,29 @@ export const FullHunterCard: React.FC<FullHunterCardProps> = ({
                         )}
                         <span className="truncate">{skill.name}</span>
                       </span>
-                      <span className="font-mono text-[11px] font-bold text-slate-300 tabular-nums shrink-0">
+                      <span className="text-[11px] font-medium text-slate-400 tabular-nums shrink-0">
                         {skill.unlocked ? `Lv ${skill.level}` : 'Locked'}
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-400 truncate">{skill.subtitle}</p>
-                    <p className={`text-[11px] font-mono font-semibold ${bonusColor}`}>
-                      {skill.bonusLabel}
-                    </p>
+                    {skill.unlocked && (
+                      <p className={`text-[11px] font-mono font-semibold ${bonusColor}`}>
+                        {skill.bonusLabel}
+                      </p>
+                    )}
                   </button>
                 );
               })}
             </div>
           </section>
 
-          {/* Compact Action Row (Placed below Active Skills per confirmed choice) */}
-          <div className="flex items-center gap-2 overflow-x-auto ios-scroll-strip pb-0.5">
+          {/* Compact Action Row (wraps cleanly on mobile without overflow) */}
+          <div className="flex flex-wrap items-center gap-2 pb-0.5">
             <button
               type="button"
               disabled={aiInFlight || aiQuotaReached}
               onClick={onRequestBriefing}
-              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-xl border border-sky-400/35 bg-[#131a29]/90 text-sky-200 text-xs font-semibold hover:bg-sky-500/15 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="btn-secondary inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 text-xs whitespace-nowrap shrink-0 cursor-pointer"
             >
               {aiInFlight ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-300" />
@@ -449,7 +450,7 @@ export const FullHunterCard: React.FC<FullHunterCardProps> = ({
             <button
               type="button"
               onClick={onOpenEodCheckIn}
-              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-xl border border-purple-400/40 bg-[#131a29]/90 text-purple-200 text-xs font-semibold hover:bg-purple-500/15 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="btn-secondary inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 text-xs whitespace-nowrap shrink-0 cursor-pointer"
             >
               <MoonStar className="w-3.5 h-3.5 text-purple-300" />
               <span>End-of-Day</span>
@@ -460,7 +461,7 @@ export const FullHunterCard: React.FC<FullHunterCardProps> = ({
               disabled={!monthlyGuard.allowed || aiInFlight || aiQuotaReached}
               title={monthlyGuard.reason || 'Generate Monthly Status Window'}
               onClick={onRunMonthlyEvaluation}
-              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-xl border border-sky-400/30 bg-[#131a29]/90 text-sky-200 text-xs font-semibold hover:bg-sky-500/15 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="btn-secondary inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 text-xs whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Activity className="w-3.5 h-3.5 text-sky-300" />
               <span>{monthlyGuard.allowed ? 'Monthly' : 'Monthly Done'}</span>
@@ -470,7 +471,7 @@ export const FullHunterCard: React.FC<FullHunterCardProps> = ({
               <button
                 type="button"
                 onClick={onSignIn}
-                className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-xl border border-sky-400/35 bg-sky-500/10 text-sky-300 text-xs font-semibold hover:bg-sky-500/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="btn-secondary inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 text-xs text-sky-200 border-sky-400/35 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <LogIn className="w-3.5 h-3.5" />
                 <span>Sync Google</span>
@@ -480,7 +481,7 @@ export const FullHunterCard: React.FC<FullHunterCardProps> = ({
             <button
               type="button"
               onClick={onOpenShare}
-              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-xl border border-[#2a3655] bg-[#131a29]/90 text-slate-200 text-xs font-medium hover:border-purple-400/50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="btn-secondary inline-flex items-center gap-1.5 min-h-[38px] px-4 py-1.5 text-xs whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Share2 className="w-3.5 h-3.5 text-sky-400" />
               <span>Share Card</span>
@@ -491,10 +492,10 @@ export const FullHunterCard: React.FC<FullHunterCardProps> = ({
 
           {/* Compact Penalty Status Bar */}
           <div
-            className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 ${
+            className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 ${
               isPenaltySevere
-                ? 'border-rose-500/50 bg-rose-950/40 text-rose-200'
-                : 'border-amber-500/40 bg-amber-950/25 text-amber-200'
+                ? 'border-rose-500/45 bg-rose-950/35 text-rose-200'
+                : 'border-amber-500/35 bg-amber-950/20 text-amber-200'
             }`}
           >
             <div className="flex items-start sm:items-center gap-2.5 min-w-0">
@@ -504,17 +505,17 @@ export const FullHunterCard: React.FC<FullHunterCardProps> = ({
                 <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
               )}
               <div className="min-w-0">
-                <p className="text-xs font-mono font-bold uppercase tracking-[0.06em] truncate tabular-nums">
-                  Penalty Status: {missedCount} / 3 Missed Quests
+                <p className="text-xs font-semibold tabular-nums">
+                  Penalty Status: {missedCount} / 3 missed quests
                 </p>
                 <p
                   className={`text-[11px] leading-snug ${
-                    isPenaltySevere ? 'text-rose-200/80' : 'text-amber-200/75'
+                    isPenaltySevere ? 'text-rose-200/85' : 'text-amber-200/80'
                   }`}
                 >
                   {isPenaltySevere
                     ? 'Action required: Clear Penalty Dimension or accept XP deduction.'
-                    : '(Warning: 3 misses triggers Penalty Dimension Raid)'}
+                    : '3 misses triggers Penalty Dimension Raid.'}
                 </p>
               </div>
             </div>
@@ -682,7 +683,7 @@ export const CompactAttributesSummary: React.FC<CompactAttributesSummaryProps> =
   return (
     <section
       aria-label="Hunter attributes summary"
-      className="command-card rounded-2xl p-6 space-y-5"
+      className="border-t border-slate-800/75 pt-6 space-y-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-800/75">
         <div className="space-y-0.5">
@@ -704,7 +705,7 @@ export const CompactAttributesSummary: React.FC<CompactAttributesSummaryProps> =
         <button
           type="button"
           onClick={onOpenFullBreakdown}
-          className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-lg border border-slate-700/80 text-xs font-medium text-slate-200 hover:border-slate-500 hover:text-white transition-colors cursor-pointer"
+          className="btn-secondary inline-flex items-center gap-1 min-h-[36px] px-3.5 text-xs cursor-pointer"
         >
           <span>Full breakdown</span>
           <ChevronRight className="w-3.5 h-3.5 text-slate-400" />

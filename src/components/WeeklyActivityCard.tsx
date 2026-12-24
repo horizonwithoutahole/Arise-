@@ -12,11 +12,11 @@ interface WeeklyActivityCardProps {
 }
 
 const INTENSITY_CLASSES: Record<ActivityDayPoint['intensity'], string> = {
-  0: 'bg-slate-900/90 border-slate-800/90 text-slate-500',
+  0: 'bg-slate-900/90 border-slate-800/80 text-slate-400',
   1: 'bg-sky-500/20 border-sky-400/35 text-sky-200',
   2: 'bg-sky-500/40 border-sky-400/55 text-sky-100',
   3: 'bg-sky-400/65 border-sky-300/75 text-slate-950',
-  4: 'bg-cyan-300 border-cyan-200 text-slate-950 shadow-[0_0_10px_rgba(56,189,248,0.45)]',
+  4: 'bg-cyan-300 border-cyan-200 text-slate-950',
 };
 
 export const WeeklyActivityCard: React.FC<WeeklyActivityCardProps> = ({
@@ -79,7 +79,7 @@ export const WeeklyActivityCard: React.FC<WeeklyActivityCardProps> = ({
   return (
     <section
       aria-label="Activity Heatmap and XP Trend"
-      className="command-card rounded-2xl p-4 sm:p-6 space-y-4"
+      className="border-t border-slate-800/75 pt-5 space-y-4"
     >
       {/* Header + 7d / 28d switch */}
       <div className="flex items-center justify-between gap-2">
@@ -130,7 +130,7 @@ export const WeeklyActivityCard: React.FC<WeeklyActivityCardProps> = ({
                 aria-label={`${day.dateLabel}: ${day.completed} quests, ${day.xp} XP`}
                 className="flex flex-col items-center gap-1.5 py-0.5 cursor-pointer group focus:outline-none"
               >
-                <span className="text-[10px] font-mono text-slate-500">
+                <span className="text-[11px] font-medium text-slate-400">
                   {day.shortDay.slice(0, 1)}
                 </span>
                 <span
@@ -184,12 +184,12 @@ export const WeeklyActivityCard: React.FC<WeeklyActivityCardProps> = ({
 
       {/* Smooth SVG XP Trend Sparkline */}
       <div className="pt-1 space-y-1.5">
-        <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
+        <div className="flex items-center justify-between text-[11px] text-slate-400">
           <span className="inline-flex items-center gap-1.5">
             <TrendingUp className="w-3.5 h-3.5 text-sky-400" />
             <span>XP Trend ({range === '7d' ? '7d' : '14d'})</span>
           </span>
-          <span className="tabular-nums text-slate-500">
+          <span className="font-mono tabular-nums text-slate-400">
             Peak {Math.max(...chartPoints.map((p) => p.xp))} XP
           </span>
         </div>

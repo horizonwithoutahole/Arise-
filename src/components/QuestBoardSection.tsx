@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
+  CalendarDays,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -62,6 +63,7 @@ interface QuestBoardSectionProps {
   onTogglePinTask: (task: DailyTask) => void;
   onOpenSplitTask: (task: DailyTask) => void;
   onMarkTaskMissed: (task: DailyTask) => void;
+  onRescheduleTomorrow?: (task: DailyTask) => void;
   onDeleteTask: (taskId: string) => void;
   onOpenPlanner: () => void;
   getTaskQuestType: (task: DailyTask) => QuestType;
@@ -96,7 +98,7 @@ interface HoldToMissCircleProps {
   onConfirm: () => void;
 }
 
-const HoldToMissCircle: React.FC<HoldToMissCircleProps> = ({
+export const HoldToMissCircle: React.FC<HoldToMissCircleProps> = ({
   taskTitle,
   penaltyXp,
   onConfirm,
@@ -339,6 +341,7 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
   onTogglePinTask,
   onOpenSplitTask,
   onMarkTaskMissed,
+  onRescheduleTomorrow,
   onDeleteTask,
   onOpenPlanner,
   getTaskQuestType,
@@ -354,6 +357,7 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
   onDeleteSharedQuest,
 }) => {
   const [filterMode, setFilterMode] = useState<QuestFilterMode>('all');
+  const [swipedTaskId, setSwipedTaskId] = useState<string | null>(null);
   const [completedListRef] = useAutoAnimate<HTMLDivElement>({ duration: 180 });
 
   const regularMainQuests = pendingMainQuests.filter((t) => !t.habitId);
@@ -395,16 +399,82 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
     const isOverdue = task.scheduledDate < todayKey;
     const durationText = task.timeSlotLabel || (task.estimatedMinutes ? `~${task.estimatedMinutes}m` : null);
 
+    const isSwipedOpen = swipedTaskId === task.id;
+
     return (
-      <motion.div
-        key={task.id}
-        layout="position"
-        initial={{ opacity: 0, y: 6 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, x: 16, transition: { duration: 0.14 } }}
-        transition={{ duration: 0.16, ease: 'easeOut' }}
-        className="group relative px-4 py-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3 transition-colors hover:bg-slate-800/35"
-      >
+      <div key={task.id} className="relative overflow-hidden">
+        {/* Behind-row swipe reveal tray (mobile gesture affordance) */}
+        <div
+          aria-hidden={!isSwipedOpen}
+          className="absolute inset-0 flex items-center justify-between pointer-events-none"
+        >
+          <span className="pl-4 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+            <CheckCircle2 className="w-4 h-4" />
+            <span>Complete</span>
+          </span>
+          <div className="flex items-stretch h-full pointer-events-auto">
+            {onRescheduleTomorrow && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSwipedTaskId(null);
+                  onRescheduleTomorrow(task);
+                }}
+                className="px-3 bg-sky-500/20 text-sky-200 border-l border-slate-800/80 text-[11px] font-semibold flex flex-col items-center justify-center gap-0.5 cursor-pointer hover:bg-sky-500/30 transition-colors"
+              >
+                <CalendarDays className="w-3.5 h-3.5" />
+                <span>Tmrw</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setSwipedTaskId(null);
+                onOpenSplitTask(task);
+              }}
+              className="px-3 bg-violet-500/20 text-violet-200 border-l border-slate-800/80 text-[11px] font-semibold flex flex-col items-center justify-center gap-0.5 cursor-pointer hover:bg-violet-500/30 transition-colors"
+            >
+              <Scissors className="w-3.5 h-3.5" />
+              <span>Split</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSwipedTaskId(null);
+                onMarkTaskMissed(task);
+              }}
+              className="px-3 bg-rose-500/25 text-rose-200 border-l border-slate-800/80 text-[11px] font-semibold flex flex-col items-center justify-center gap-0.5 cursor-pointer hover:bg-rose-500/35 transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Miss</span>
+            </button>
+          </div>
+        </div>
+
+        <motion.div
+          layout="position"
+          drag="x"
+          dragDirectionLock
+          dragConstraints={{ left: onRescheduleTomorrow ? -168 : -114, right: 92 }}
+          dragElastic={{ left: 0.12, right: 0.18 }}
+          animate={{ x: isSwipedOpen ? (onRescheduleTomorrow ? -168 : -114) : 0 }}
+          onDragEnd={(_e, info) => {
+            if (info.offset.x > 76) {
+              setSwipedTaskId(null);
+              onCompleteTask(task);
+            } else if (info.offset.x < -52) {
+              setSwipedTaskId(task.id);
+            } else if (isSwipedOpen && info.offset.x > 24) {
+              setSwipedTaskId(null);
+            } else {
+              setSwipedTaskId(null);
+            }
+          }}
+          initial={{ opacity: 0, y: 6 }}
+          exit={{ opacity: 0, x: 16, transition: { duration: 0.14 } }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+          className="group relative bg-[#070b14] px-4 py-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3 transition-colors hover:bg-[#0d1424]"
+        >
         <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
           <motion.button
             type="button"
@@ -429,7 +499,7 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
                 {task.title}
               </p>
               {isHabit && (
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-emerald-400/35 bg-emerald-500/12 text-[10px] font-mono font-medium text-emerald-200 shrink-0">
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-emerald-400/30 bg-emerald-500/10 text-[10px] font-medium text-emerald-200 shrink-0">
                   <Repeat className="w-2.5 h-2.5" />
                   Habit
                 </span>
@@ -442,21 +512,21 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono tabular-nums text-slate-400">
-              <span className={`font-bold ${RANK_TEXT_COLOR[task.difficulty]}`}>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-slate-400">
+              <span className={`font-mono font-bold ${RANK_TEXT_COLOR[task.difficulty]}`}>
                 {task.difficulty}-Rank
               </span>
               <span className="text-slate-600" aria-hidden="true">·</span>
-              <span className="text-sky-200/90">+{preview.xp} XP</span>
+              <span className="font-mono text-sky-200/90">+{preview.xp} XP</span>
               <span className="text-slate-600" aria-hidden="true">·</span>
-              <span className={statDef.tagClass.split(' ').find((c) => c.startsWith('text-')) || 'text-slate-300'}>
+              <span className={`font-mono ${statDef.tagClass.split(' ').find((c) => c.startsWith('text-')) || 'text-slate-300'}`}>
                 {taskStat} +{statXpPreview}
               </span>
               {durationText && (
                 <>
                   <span className="text-slate-600" aria-hidden="true">·</span>
                   <span className="inline-flex items-center gap-1 text-slate-300">
-                    <Clock className="w-3 h-3 text-slate-500" />
+                    <Clock className="w-3 h-3 text-slate-400" />
                     {durationText}
                   </span>
                 </>
@@ -495,7 +565,7 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
             className={`min-w-[36px] min-h-[36px] rounded-lg ${
               task.pinned
                 ? 'text-emerald-300 bg-emerald-500/12 hover:bg-emerald-500/20'
-                : 'text-slate-500 hover:text-emerald-300 hover:bg-slate-800/65'
+                : 'text-slate-400 hover:text-emerald-300 hover:bg-slate-800/65'
             }`}
           >
             <Pin className="w-3.5 h-3.5" />
@@ -505,7 +575,7 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
             onClick={() => onOpenSplitTask(task)}
             aria-label={`Split or adjust time for ${task.title}`}
             title="Split or adjust time"
-            className="min-w-[36px] min-h-[36px] sm:px-2 gap-1 rounded-lg text-[11px] text-sky-300/85 hover:text-sky-100 hover:bg-sky-500/15"
+            className="min-w-[36px] min-h-[36px] sm:px-2 gap-1 rounded-lg text-[11px] text-sky-300/90 hover:text-sky-100 hover:bg-sky-500/15"
           >
             <Scissors className="w-3.5 h-3.5" />
             <span className="hidden xl:inline">Split</span>
@@ -515,7 +585,7 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
             onClick={() => onDeleteTask(task.id)}
             aria-label={`Delete ${task.title}`}
             title="Delete quest"
-            className="min-w-[36px] min-h-[36px] rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/12"
+            className="min-w-[36px] min-h-[36px] rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/12"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </IconActionButton>
@@ -529,7 +599,8 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
             />
           </div>
         </div>
-      </motion.div>
+        </motion.div>
+      </div>
     );
   };
 
@@ -540,7 +611,7 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
           <h2 className="font-display text-base sm:text-lg font-semibold text-slate-100 whitespace-nowrap">
             {compactHeader ? (isToday ? "Today's Quests" : `Quests · ${selectedDate}`) : 'Active Quests'}
           </h2>
-          <span className="font-mono text-xs tabular-nums text-slate-400">
+          <span className="text-xs tabular-nums text-slate-400">
             {totalPending} pending
           </span>
         </div>
@@ -629,7 +700,7 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
             transition={{ duration: 0.18, ease: 'easeOut' }}
             className="overflow-hidden"
           >
-            <div className="command-card rounded-2xl p-4 space-y-3 border-sky-400/30">
+            <div className="surface-raised rounded-2xl p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   {isPaired && onChangeQuickQuestScope && (
@@ -708,12 +779,12 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
                         ? 'Add a Main Quest step linked to a goal...'
                         : 'Add a quick Side Quest...'
                   }
-                  className="flex-1 min-h-[42px] rounded-xl border border-slate-700/80 bg-[#060a14] px-3.5 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                  className="flex-1 min-h-[42px] system-input px-3.5 py-2"
                 />
                 <motion.button
                   type="submit"
                   whileTap={{ scale: 0.97 }}
-                  className="min-h-[42px] px-4 rounded-xl system-btn-primary font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer"
+                  className="btn-primary min-h-[42px] px-5 text-xs whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {quickQuestScope === 'shared'
                     ? 'Add Shared'
@@ -729,7 +800,7 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
                     aria-label="Parent goal"
                     value={quickTaskGoalId}
                     onChange={(e) => onChangeQuickTaskGoalId(e.target.value)}
-                    className="min-h-[38px] max-w-[200px] rounded-xl border border-slate-800 bg-[#060a14] px-3 text-xs text-slate-200 focus:outline-none focus:border-sky-400"
+                    className="system-select h-[38px] max-w-[220px] px-3 text-xs truncate"
                   >
                     {goals.map((g) => (
                       <option key={g.id} value={g.id}>
@@ -743,7 +814,7 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
                   aria-label="Quest difficulty"
                   value={quickTaskDifficulty}
                   onChange={(e) => onChangeQuickTaskDifficulty(e.target.value as TaskDifficulty)}
-                  className="min-h-[38px] rounded-xl border border-slate-800 bg-[#060a14] px-3 text-xs font-mono text-sky-300 focus:outline-none focus:border-sky-400"
+                  className="system-select min-h-[38px] px-3 text-xs font-mono text-sky-300"
                 >
                   {(['E', 'D', 'C', 'B', 'A', 'S'] as TaskDifficulty[]).map((d) => (
                     <option key={d} value={d}>
@@ -756,7 +827,7 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
                   aria-label="Quest attribute"
                   value={quickTaskStat}
                   onChange={(e) => onChangeQuickTaskStat(e.target.value as 'AUTO' | AttributeKey)}
-                  className="min-h-[38px] rounded-xl border border-slate-800 bg-[#060a14] px-3 text-xs font-mono text-violet-300 focus:outline-none focus:border-sky-400"
+                  className="system-select min-h-[38px] px-3 text-xs text-violet-300"
                 >
                   <option value="AUTO">Stat: Auto</option>
                   {ATTRIBUTE_KEYS.map((key) => (
