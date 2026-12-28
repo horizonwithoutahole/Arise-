@@ -10,7 +10,13 @@ export type SystemAITask =
   | 'monthly_evaluation'
   | 'briefing'
   | 'penalty'
-  | 'penalty_task';
+  | 'penalty_task'
+  | 'capture'
+  | 'lighten_day'
+  | 'copilot'
+  | 'daily_plan'
+  | 'auto_schedule'
+  | 'coach_insights';
 export type AIProviderName = 'gemini' | 'groq';
 
 export interface CompactQuestItem {
@@ -237,18 +243,83 @@ export interface MonthlyEvaluationAIResponse {
 export const SYSTEM_PERSONA_PROMPT =
   'You are the Solo Leveling System. Output valid JSON only. Start messages with "[SYSTEM] ". Cold, terse, scannable tone. No emojis, no praise, no filler. Be objective about numbers and missed facts only. Maximum 2 short sentences (under 30 words total).';
 
-export const DAILY_AI_LIMIT = 20;
-export const DAILY_LOOKUP_LIMIT = 5;
-export const COOLDOWN_MS = 5_000;
+export const DAILY_AI_LIMIT = 40;
+export const DAILY_LOOKUP_LIMIT = 8;
+export const COOLDOWN_MS = 1_500;
 const PAIRED_BREAKDOWN_WINDOW_MS = 5 * 60_000;
-const PROVIDER_TIMEOUT_MS = 25_000;
-const SEARCH_TIMEOUT_MS = 40_000;
+const PROVIDER_TIMEOUT_MS = 12_000;
+const HELIUM_TIMEOUT_MS = 18_000;
+const SEARCH_TIMEOUT_MS = 22_000;
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const SMART_AI_CACHE_TTL_MS = 10 * 60 * 1000;
 const LOOKUP_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 1000;
 const MAX_LOOKUP_CACHE_ENTRIES = 1500;
 
 const GEMINI_FLASH_MODEL = process.env.GEMINI_MODEL?.trim() || 'gemini-helium';
+const GEMINI_LITE_MODEL = process.env.GEMINI_LITE_MODEL?.trim() || 'gemini-3.5-flash-lite';
+
+// Per-model circuit breaker so a rate-limited model (e.g. helium 20/day free cap) fails over in 0ms
+const modelCooldownUntil = new Map<string, number>();
+
+function isModelInCooldown(model: string): boolean {
+  const until = modelCooldownUntil.get(model);
+  if (!until) return false;
+  if (Date.now() >= until) {
+    modelCooldownUntil.delete(model);
+    return false;
+  }
+  return true;
+}
+
+function markModelCooldown(model: string, err: unknown): void {
+  const { status, message, isTimeout } = extractErrorStatusAndMessage(err);
+  const lower = message.toLowerCase();
+  if (status === 429 || lower.includes('rate limit') || lower.includes('resource_exhausted')) {
+    const isDailyCap = lower.includes('per day') || lower.includes('daily') || lower.includes('retry in ');
+    const cooldownMs = isDailyCap ? 30 * 60_000 : 90_000;
+    modelCooldownUntil.set(model, Date.now() + cooldownMs);
+  } else if (status === 503 || isTimeout || lower.includes('overloaded')) {
+    modelCooldownUntil.set(model, Date.now() + 45_000);
+  }
+}
+
+// Reputable, peer-reviewed behavioral science frameworks (token-dense for fast inference)
+const BEHAVIORAL_SCIENCE_PLAYBOOK = [
+  'Evidence-based frameworks (apply practically, never preach):',
+  '- Atomic Habits (Clear): 4 Laws (Obvious cue/time, Attractive identity, Easy Two-Minute Rule gateway, Satisfying small win), Habit Stacking ("After [anchor], do [tiny habit]"), Never Miss Twice.',
+  '- Tiny Habits (Fogg): B=MAP. When tired/post-call, shrink the task to boost Ability and attach an existing Prompt instead of relying on willpower.',
+  '- WOOP & Implementation Intentions (Gollwitzer/Oettingen): Specific time/place cue + If-Then fallback ("If 24h call/post-call, do 2m version or skip_call_24h").',
+  '- Spaced Retrieval (Bjork/Roediger): Space active-recall study sessions across lighter days instead of cramming.',
+].join('\n');
+
+type GeminiModelTier = 'fast' | 'helium';
+
+function resolveGeminiTierForTask(task: SystemAITask): {
+  model: string;
+  thinkingLevel: 'minimal' | 'low' | 'medium' | 'high';
+} {
+  if (task === 'breakdown') {
+    return { model: GEMINI_FLASH_MODEL, thinkingLevel: 'low' };
+  }
+  if (
+    task === 'auto_schedule' ||
+    task === 'coach_insights' ||
+    task === 'daily_plan' ||
+    task === 'copilot'
+  ) {
+    // Minimal thinking on helium keeps planning sharp while cutting latency dramatically
+    return { model: GEMINI_FLASH_MODEL, thinkingLevel: 'minimal' };
+  }
+  // Fast everyday tasks: capture, lighten_day, clarify, briefing, evaluation, penalty, weekly/monthly eval
+  return { model: GEMINI_LITE_MODEL, thinkingLevel: 'minimal' };
+}
+
+function shouldElevateCoPilotToHelium(message: string): boolean {
+  return /\b(habit|routine|streak|atomic|procrastinat|consisten|goal|plan\s+my\s+week|study\s+plan|exam|schedule\s+my|build\s+a|form\s+a|stick\s+to|coach|burnt?\s*out|burnout|motivation|discipline|focus)\b/i.test(
+    message
+  );
+}
 const GROQ_INSTANT_CANDIDATES = [
   'llama-3.1-8b-instant',
   'meta-llama/llama-4-scout-17b-16e-instruct',
@@ -943,18 +1014,13 @@ function extractErrorStatusAndMessage(error: unknown): {
 
 function isRetryableError(error: unknown): boolean {
   const { status, message, isTimeout } = extractErrorStatusAndMessage(error);
+  // Never retry timeouts or 429 rate-limits: fail fast and let fallback models answer immediately
+  if (isTimeout || status === 429 || status === 504) return false;
   const lower = message.toLowerCase();
+  if (lower.includes('rate limit') || lower.includes('resource_exhausted')) return false;
   return (
-    isTimeout ||
-    status === 429 ||
     status === 500 ||
     status === 502 ||
-    status === 503 ||
-    status === 504 ||
-    lower.includes('high demand') ||
-    lower.includes('unavailable') ||
-    lower.includes('overloaded') ||
-    lower.includes('resource_exhausted') ||
     lower.includes('econnreset') ||
     lower.includes('fetch failed')
   );
@@ -1161,7 +1227,9 @@ async function invokeGemini<T>(params: {
   system: string;
   userPrompt: string;
   schema: SystemAISchema<T>;
-  thinkingLevel?: 'minimal' | 'low' | 'medium';
+  model?: string;
+  thinkingLevel?: 'minimal' | 'low' | 'medium' | 'high';
+  useStrictSchema?: boolean;
 }): Promise<{ text: string; model: string }> {
   if (!hasUsableGeminiKey()) {
     throw new SystemAIError(
@@ -1170,25 +1238,56 @@ async function invokeGemini<T>(params: {
     );
   }
 
-  const startedAt = Date.now();
-  try {
+  const defaultRoute = resolveGeminiTierForTask(params.task);
+  let targetModel = params.model || defaultRoute.model;
+  let targetThinking = params.thinkingLevel ?? defaultRoute.thinkingLevel;
+
+  // Instant 0ms circuit-breaker bypass when primary model (e.g. helium) hit its free daily cap
+  if (targetModel === GEMINI_FLASH_MODEL && isModelInCooldown(GEMINI_FLASH_MODEL)) {
+    targetModel = GEMINI_LITE_MODEL;
+    targetThinking = 'minimal';
+  }
+
+  const useStrictSchema = Boolean(params.useStrictSchema);
+  const systemInstruction = useStrictSchema
+    ? params.system
+    : `${params.system}\nOutput ONLY a compact valid JSON object matching: ${params.schema.jsonHint}`;
+
+  const callSingleModel = async (
+    modelName: string,
+    thinking: 'minimal' | 'low' | 'medium' | 'high'
+  ): Promise<{ text: string; model: string }> => {
+    const timeoutMs = modelName === GEMINI_FLASH_MODEL ? HELIUM_TIMEOUT_MS : PROVIDER_TIMEOUT_MS;
     const text = await withTransientRetry(
       () =>
-        withTimeout(async () => {
-          const interaction = await ai.interactions.create({
-            model: GEMINI_FLASH_MODEL,
-            input: params.userPrompt,
-            system_instruction: params.system,
-            store: false,
-            generation_config: {
-              thinking_level: params.thinkingLevel ?? 'low',
+        withTimeout(async (signal) => {
+          const interaction = await ai.interactions.create(
+            {
+              model: modelName,
+              input: params.userPrompt,
+              system_instruction: systemInstruction,
+              store: false,
+              generation_config: {
+                thinking_level: thinking,
+              },
+              response_format: useStrictSchema
+                ? {
+                    type: 'text',
+                    mime_type: 'application/json',
+                    schema: params.schema.jsonSchema,
+                  }
+                : {
+                    type: 'text',
+                    mime_type: 'application/json',
+                  },
             },
-            response_format: {
-              type: 'text',
-              mime_type: 'application/json',
-              schema: params.schema.jsonSchema,
-            },
-          });
+            {
+              // Disable SDK's 32s internal 429 retry loop so failover happens in ~150ms
+              retries: { strategy: 'none' },
+              timeout_ms: timeoutMs,
+              signal,
+            }
+          );
           const out = (interaction.output_text ?? '').trim();
           if (!out) {
             throw new SystemAIError(
@@ -1197,21 +1296,43 @@ async function invokeGemini<T>(params: {
             );
           }
           return out;
-        }, PROVIDER_TIMEOUT_MS),
+        }, timeoutMs),
       1,
-      700
+      250
     );
-    return { text, model: GEMINI_FLASH_MODEL };
+    return { text, model: modelName };
+  };
+
+  const startedAt = Date.now();
+  try {
+    return await callSingleModel(targetModel, targetThinking);
   } catch (err) {
-    const { status } = extractErrorStatusAndMessage(err);
+    const { status, isTimeout } = extractErrorStatusAndMessage(err);
+    markModelCooldown(targetModel, err);
     logAIDiagnostic({
       provider: 'gemini',
-      model: GEMINI_FLASH_MODEL,
+      model: targetModel,
       task: params.task,
       status,
       durationMs: Date.now() - startedAt,
       reason: classifyGeminiDiagnostic(err),
     });
+
+    // Bidirectional free-tier Gemini failover:
+    // 1) If helium hits 429/timeout/503/404, immediately drop to flash-lite (~1s) instead of stalling
+    const isFailoverStatus =
+      isTimeout || status === 429 || status === 503 || status === 504 || status === 404 || status === 400;
+    if (targetModel === GEMINI_FLASH_MODEL && targetModel !== GEMINI_LITE_MODEL && isFailoverStatus) {
+      return await callSingleModel(GEMINI_LITE_MODEL, 'minimal');
+    }
+    // 2) If flash-lite fails and helium is not in cooldown, try helium with minimal thinking
+    if (
+      targetModel !== GEMINI_FLASH_MODEL &&
+      !isModelInCooldown(GEMINI_FLASH_MODEL) &&
+      (status === 404 || status === 400 || status === 503 || status === 429)
+    ) {
+      return await callSingleModel(GEMINI_FLASH_MODEL, 'minimal');
+    }
     throw err;
   }
 }
@@ -1231,55 +1352,65 @@ async function invokeGeminiLookup(params: {
   }
 
   const searchConfig = getSearchProviderConfig();
-  const model = searchConfig.gemini.model;
+  let model = searchConfig.gemini.model;
+  if (model === GEMINI_FLASH_MODEL && isModelInCooldown(GEMINI_FLASH_MODEL)) {
+    model = GEMINI_LITE_MODEL;
+  }
+
+  const runLookup = async (targetModel: string) =>
+    withTimeout(async (signal) => {
+      // CRITICAL: Do NOT combine response_format JSON schema with google_search tool.
+      const interaction = await ai.interactions.create(
+        {
+          model: targetModel,
+          input: params.userPrompt,
+          system_instruction: params.system,
+          store: false,
+          generation_config: {
+            thinking_level: 'minimal',
+          },
+          tools: [{ type: 'google_search' }],
+        },
+        {
+          retries: { strategy: 'none' },
+          timeout_ms: SEARCH_TIMEOUT_MS,
+          signal,
+        }
+      );
+      const text = (interaction.output_text ?? '').trim();
+      if (!text) {
+        throw new SystemAIError(
+          `Empty response from Gemini search (status=${interaction.status ?? 'unknown'}).`,
+          502
+        );
+      }
+      const sources = extractUrlCitations(
+        interaction as {
+          steps?: Array<{
+            type?: string;
+            content?: Array<{
+              type?: string;
+              annotations?: Array<{ type?: string; url?: string; title?: string }>;
+            }>;
+          }>;
+        }
+      );
+      const first = sources[0];
+      return {
+        text,
+        model: targetModel,
+        sources,
+        ...(first?.title ? { groundingSource: first.title } : {}),
+        ...(first?.url ? { groundingUrl: first.url } : {}),
+      };
+    }, SEARCH_TIMEOUT_MS);
+
   const startedAt = Date.now();
   try {
-    return await withTransientRetry(
-      () =>
-        withTimeout(async () => {
-          // CRITICAL: Do NOT combine response_format JSON schema with google_search tool.
-          const interaction = await ai.interactions.create({
-            model,
-            input: params.userPrompt,
-            system_instruction: params.system,
-            store: false,
-            generation_config: {
-              thinking_level: 'low',
-            },
-            tools: [{ type: 'google_search' }],
-          });
-          const text = (interaction.output_text ?? '').trim();
-          if (!text) {
-            throw new SystemAIError(
-              `Empty response from Gemini search (status=${interaction.status ?? 'unknown'}).`,
-              502
-            );
-          }
-          const sources = extractUrlCitations(
-            interaction as {
-              steps?: Array<{
-                type?: string;
-                content?: Array<{
-                  type?: string;
-                  annotations?: Array<{ type?: string; url?: string; title?: string }>;
-                }>;
-              }>;
-            }
-          );
-          const first = sources[0];
-          return {
-            text,
-            model,
-            sources,
-            ...(first?.title ? { groundingSource: first.title } : {}),
-            ...(first?.url ? { groundingUrl: first.url } : {}),
-          };
-        }, SEARCH_TIMEOUT_MS),
-      1,
-      800
-    );
+    return await runLookup(model);
   } catch (err) {
-    const { status, message } = extractErrorStatusAndMessage(err);
+    const { status, message, isTimeout } = extractErrorStatusAndMessage(err);
+    markModelCooldown(model, err);
     logAIDiagnostic({
       provider: 'gemini',
       model,
@@ -1288,6 +1419,13 @@ async function invokeGeminiLookup(params: {
       durationMs: Date.now() - startedAt,
       reason: classifyGeminiDiagnostic(err),
     });
+    if (model !== GEMINI_LITE_MODEL && (isTimeout || status === 429 || status === 503 || status === 404)) {
+      try {
+        return await runLookup(GEMINI_LITE_MODEL);
+      } catch (fallbackErr) {
+        err = fallbackErr;
+      }
+    }
     const lower = message.toLowerCase();
     if (
       status === 400 &&
@@ -1713,7 +1851,12 @@ Rules:
       ? `\nSaved Shift Rota Constraints (frame tasks cleanly into doing + review chunks and avoid monolithic un-splittable days; scheduling code will strictly enforce shifts, protected sleep, recovery, and overflow):\n- ${context.rotaContext}`
       : '';
 
-    return `Task: Break down "${context.goalTitle}" (deadline: ${context.deadline}, horizon: ${horizon} days, dailyMinutes: ${context.dailyMinutes}) into high-signal phases that code maps across all active days:${factBlock}${answersBlock}${outlineBlock}${rotaBlock}
+    const scienceBlock = `\nBehavioral Science & Learning Design (apply subtly inside phases and daily_actions):
+- Phase 1 Onboarding (Atomic Habits Two-Minute Rule & Tiny Habits B=MAP): Make early actions concrete, low-friction, and immediately startable to build Day 1-3 momentum without overwhelm.
+- Study/Exam Goals (Roediger & Karpicke / Bjork): Favor active retrieval practice, timed self-testing, and spaced review of missed items over passive re-reading.
+- Skill/Fitness Goals (Progressive Overload & Implementation Intentions): Escalate difficulty smoothly from E/D foundation blocks toward B/A mastery blocks so consistency compounds.`;
+
+    return `Task: Break down "${context.goalTitle}" (deadline: ${context.deadline}, horizon: ${horizon} days, dailyMinutes: ${context.dailyMinutes}) into high-signal phases that code maps across all active days:${factBlock}${answersBlock}${outlineBlock}${rotaBlock}${scienceBlock}
 ${modeRules}
 1) "quests": 5 to 8 ordered phases. Each phase has:
    - "title": concise phase name (MAX 6 words, no "Day X:" prefix).
@@ -2216,7 +2359,8 @@ export async function callSystemAI<T>({
     let fallbackToGroq = false;
     let lastGeminiErr: unknown = null;
 
-    // 1. Try Gemini via Interactions API (with 1 schema-validation retry if needed)
+    // 1. Try Gemini via Interactions API (fast Lite for everyday tasks, Helium high-thinking for goal breakdown)
+    const route = resolveGeminiTierForTask(task);
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const geminiRes = await invokeGemini({
@@ -2224,7 +2368,9 @@ export async function callSystemAI<T>({
           system,
           userPrompt,
           schema,
-          thinkingLevel: task === 'clarify' ? 'minimal' : 'low',
+          model: route.model,
+          thinkingLevel: route.thinkingLevel,
+          useStrictSchema: attempt === 1,
         });
         validated = validateRaw(geminiRes.text);
         if (validated) {
@@ -2919,3 +3065,1641 @@ export const MONTHLY_EVALUATION_SCHEMA: SystemAISchema<MonthlyEvaluationAIRespon
     };
   },
 };
+
+export interface SmartCaptureQuestDraft {
+  title: string;
+  dateKey: string;
+  difficulty: 'E' | 'D' | 'C' | 'B' | 'A';
+  minutes: number;
+  category: 'Study' | 'Work' | 'Fitness' | 'Health' | 'Skill' | 'Habit' | 'Other';
+  goalTitle?: string;
+}
+
+export interface SmartCaptureHabitDraft {
+  title: string;
+  difficulty: 'E' | 'D' | 'C' | 'B' | 'A';
+  cadence: 'daily' | 'weekdays' | 'weekends';
+  category: 'Study' | 'Work' | 'Fitness' | 'Health' | 'Skill' | 'Habit' | 'Other';
+}
+
+export interface SmartCaptureShiftDraft {
+  dateKey: string;
+  shiftType: 'normal_work' | 'call_24h' | 'night' | 'post_call' | 'day_off';
+  label: string;
+}
+
+export interface SmartCaptureGoalDraft {
+  title: string;
+  category: 'Study' | 'Work' | 'Fitness' | 'Health' | 'Skill' | 'Other';
+  targetDays: number;
+  dailyMinutes: number;
+}
+
+export interface SmartCapturePartnerTaskDraft {
+  title: string;
+  dateKey: string;
+  minutes: number;
+  difficulty: 'E' | 'D' | 'C' | 'B';
+}
+
+export interface SmartCaptureAIResponse {
+  summary: string;
+  quests: SmartCaptureQuestDraft[];
+  habits: SmartCaptureHabitDraft[];
+  shifts: SmartCaptureShiftDraft[];
+  goals: SmartCaptureGoalDraft[];
+  partnerTasks: SmartCapturePartnerTaskDraft[];
+}
+
+export interface LightenDayDeferral {
+  taskId: string;
+  newDateKey: string;
+  reason: string;
+}
+
+export interface LightenDayShrink {
+  taskId: string;
+  newTitle: string;
+  newDifficulty: 'E' | 'D' | 'C';
+  reason: string;
+}
+
+export interface LightenDayAIResponse {
+  headline: string;
+  keepIds: string[];
+  deferrals: LightenDayDeferral[];
+  shrinks: LightenDayShrink[];
+}
+
+const VALID_TASK_CATEGORIES = new Set([
+  'Study',
+  'Work',
+  'Fitness',
+  'Health',
+  'Skill',
+  'Habit',
+  'Other',
+]);
+const VALID_GOAL_CATEGORIES = new Set(['Study', 'Work', 'Fitness', 'Health', 'Skill', 'Other']);
+const VALID_SHIFT_TYPES = new Set(['normal_work', 'call_24h', 'night', 'post_call', 'day_off']);
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function addDaysToIso(dateKey: string, deltaDays: number): string {
+  const m = dateKey.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return dateKey;
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + deltaDays);
+  const y = dt.getFullYear();
+  const mo = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${mo}-${d}`;
+}
+
+function buildUpcomingCalendarReference(todayKey: string, count = 14): string {
+  const days: string[] = [];
+  const names = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const m = todayKey.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const base = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date();
+  for (let i = 0; i < count; i++) {
+    const dt = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i);
+    const key = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    const tag = i === 0 ? ' (today)' : i === 1 ? ' (tomorrow)' : '';
+    days.push(`${names[dt.getDay()]} ${key}${tag}`);
+  }
+  return days.join(', ');
+}
+
+function createSmartCaptureSchema(todayKey: string): SystemAISchema<SmartCaptureAIResponse> {
+  return {
+    name: 'SmartCapture',
+    jsonHint:
+      '{"summary":"Parsed 2 items","quests":[{"title":"...","dateKey":"YYYY-MM-DD","difficulty":"D","minutes":30,"category":"Study"}],"habits":[],"shifts":[],"goals":[],"partnerTasks":[]}',
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        summary: { type: 'string', description: 'Short 1-line summary of captured items.' },
+        quests: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              dateKey: { type: 'string', description: 'YYYY-MM-DD date' },
+              difficulty: { type: 'string', enum: ['E', 'D', 'C', 'B', 'A'] },
+              minutes: { type: 'integer' },
+              category: {
+                type: 'string',
+                enum: ['Study', 'Work', 'Fitness', 'Health', 'Skill', 'Habit', 'Other'],
+              },
+              goalTitle: { type: 'string' },
+            },
+            required: ['title', 'dateKey', 'difficulty', 'minutes', 'category'],
+          },
+        },
+        habits: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              difficulty: { type: 'string', enum: ['E', 'D', 'C', 'B', 'A'] },
+              cadence: { type: 'string', enum: ['daily', 'weekdays', 'weekends'] },
+              category: {
+                type: 'string',
+                enum: ['Study', 'Work', 'Fitness', 'Health', 'Skill', 'Habit', 'Other'],
+              },
+            },
+            required: ['title', 'difficulty', 'cadence', 'category'],
+          },
+        },
+        shifts: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              dateKey: { type: 'string', description: 'YYYY-MM-DD date' },
+              shiftType: {
+                type: 'string',
+                enum: ['normal_work', 'call_24h', 'night', 'post_call', 'day_off'],
+              },
+              label: { type: 'string' },
+            },
+            required: ['dateKey', 'shiftType', 'label'],
+          },
+        },
+        goals: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              category: {
+                type: 'string',
+                enum: ['Study', 'Work', 'Fitness', 'Health', 'Skill', 'Other'],
+              },
+              targetDays: { type: 'integer' },
+              dailyMinutes: { type: 'integer' },
+            },
+            required: ['title', 'category', 'targetDays', 'dailyMinutes'],
+          },
+        },
+        partnerTasks: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              dateKey: { type: 'string' },
+              minutes: { type: 'integer' },
+              difficulty: { type: 'string', enum: ['E', 'D', 'C', 'B'] },
+            },
+            required: ['title', 'dateKey', 'minutes', 'difficulty'],
+          },
+        },
+      },
+      required: ['summary', 'quests', 'habits', 'shifts', 'goals', 'partnerTasks'],
+    },
+    validate: (raw: unknown): SmartCaptureAIResponse | null => {
+      if (!raw || typeof raw !== 'object') return null;
+      const obj = raw as Record<string, unknown>;
+      const rawQuests = Array.isArray(obj.quests) ? obj.quests : [];
+      const rawHabits = Array.isArray(obj.habits) ? obj.habits : [];
+      const rawShifts = Array.isArray(obj.shifts) ? obj.shifts : [];
+      const rawGoals = Array.isArray(obj.goals) ? obj.goals : [];
+      const rawPartner = Array.isArray(obj.partnerTasks) ? obj.partnerTasks : [];
+
+      const quests: SmartCaptureQuestDraft[] = [];
+      for (const item of rawQuests.slice(0, 8)) {
+        if (!item || typeof item !== 'object') continue;
+        const q = item as Record<string, unknown>;
+        const title = stripEmojis(String(q.title ?? '')).trim().slice(0, 100);
+        if (!title) continue;
+        const rawDate = String(q.dateKey ?? '').trim();
+        const dateKey = ISO_DATE_RE.test(rawDate) ? rawDate : todayKey;
+        const rawRank = String(q.difficulty ?? 'D').toUpperCase();
+        const difficulty = (['E', 'D', 'C', 'B', 'A'].includes(rawRank) ? rawRank : 'D') as
+          | 'E'
+          | 'D'
+          | 'C'
+          | 'B'
+          | 'A';
+        const rawMins = Number(q.minutes ?? 30);
+        const minutes = Number.isFinite(rawMins) ? Math.min(180, Math.max(5, Math.round(rawMins))) : 30;
+        const rawCat = String(q.category ?? 'Other');
+        const category = (VALID_TASK_CATEGORIES.has(rawCat) ? rawCat : 'Other') as SmartCaptureQuestDraft['category'];
+        const goalTitle = typeof q.goalTitle === 'string' && q.goalTitle.trim()
+          ? stripEmojis(q.goalTitle).trim().slice(0, 90)
+          : undefined;
+        quests.push({ title, dateKey, difficulty, minutes, category, ...(goalTitle ? { goalTitle } : {}) });
+      }
+
+      const habits: SmartCaptureHabitDraft[] = [];
+      for (const item of rawHabits.slice(0, 6)) {
+        if (!item || typeof item !== 'object') continue;
+        const h = item as Record<string, unknown>;
+        const title = stripEmojis(String(h.title ?? '')).trim().slice(0, 90);
+        if (!title) continue;
+        const rawRank = String(h.difficulty ?? 'E').toUpperCase();
+        const difficulty = (['E', 'D', 'C', 'B', 'A'].includes(rawRank) ? rawRank : 'E') as
+          | 'E'
+          | 'D'
+          | 'C'
+          | 'B'
+          | 'A';
+        const rawCadence = String(h.cadence ?? 'daily').toLowerCase();
+        const cadence = (['daily', 'weekdays', 'weekends'].includes(rawCadence)
+          ? rawCadence
+          : 'daily') as 'daily' | 'weekdays' | 'weekends';
+        const rawCat = String(h.category ?? 'Habit');
+        const category = (VALID_TASK_CATEGORIES.has(rawCat) ? rawCat : 'Habit') as SmartCaptureHabitDraft['category'];
+        habits.push({ title, difficulty, cadence, category });
+      }
+
+      const shifts: SmartCaptureShiftDraft[] = [];
+      for (const item of rawShifts.slice(0, 8)) {
+        if (!item || typeof item !== 'object') continue;
+        const s = item as Record<string, unknown>;
+        const rawDate = String(s.dateKey ?? '').trim();
+        if (!ISO_DATE_RE.test(rawDate)) continue;
+        const rawType = String(s.shiftType ?? 'normal_work');
+        const shiftType = (VALID_SHIFT_TYPES.has(rawType)
+          ? rawType
+          : 'normal_work') as SmartCaptureShiftDraft['shiftType'];
+        const defaultLabels: Record<SmartCaptureShiftDraft['shiftType'], string> = {
+          normal_work: 'Work Shift',
+          call_24h: '24h Call',
+          night: 'Night Shift',
+          post_call: 'Post-Call Recovery',
+          day_off: 'Day Off',
+        };
+        const label = stripEmojis(String(s.label ?? '')).trim().slice(0, 40) || defaultLabels[shiftType];
+        shifts.push({ dateKey: rawDate, shiftType, label });
+      }
+
+      const goals: SmartCaptureGoalDraft[] = [];
+      for (const item of rawGoals.slice(0, 3)) {
+        if (!item || typeof item !== 'object') continue;
+        const g = item as Record<string, unknown>;
+        const title = stripEmojis(String(g.title ?? '')).trim().slice(0, 100);
+        if (!title) continue;
+        const rawCat = String(g.category ?? 'Skill');
+        const category = (VALID_GOAL_CATEGORIES.has(rawCat) ? rawCat : 'Skill') as SmartCaptureGoalDraft['category'];
+        const rawDays = Number(g.targetDays ?? 30);
+        const targetDays = Number.isFinite(rawDays) ? Math.min(365, Math.max(3, Math.round(rawDays))) : 30;
+        const rawMins = Number(g.dailyMinutes ?? 30);
+        const dailyMinutes = Number.isFinite(rawMins) ? Math.min(240, Math.max(10, Math.round(rawMins))) : 30;
+        goals.push({ title, category, targetDays, dailyMinutes });
+      }
+
+      const partnerTasks: SmartCapturePartnerTaskDraft[] = [];
+      for (const item of rawPartner.slice(0, 4)) {
+        if (!item || typeof item !== 'object') continue;
+        const p = item as Record<string, unknown>;
+        const title = stripEmojis(String(p.title ?? '')).trim().slice(0, 100);
+        if (!title) continue;
+        const rawDate = String(p.dateKey ?? '').trim();
+        const dateKey = ISO_DATE_RE.test(rawDate) ? rawDate : todayKey;
+        const rawRank = String(p.difficulty ?? 'D').toUpperCase();
+        const difficulty = (['E', 'D', 'C', 'B'].includes(rawRank) ? rawRank : 'D') as 'E' | 'D' | 'C' | 'B';
+        const rawMins = Number(p.minutes ?? 30);
+        const minutes = Number.isFinite(rawMins) ? Math.min(180, Math.max(5, Math.round(rawMins))) : 30;
+        partnerTasks.push({ title, dateKey, minutes, difficulty });
+      }
+
+      const total = quests.length + habits.length + shifts.length + goals.length + partnerTasks.length;
+      if (total === 0) return null;
+
+      const summary =
+        stripEmojis(String(obj.summary ?? '')).trim().slice(0, 120) ||
+        `Parsed ${total} ${total === 1 ? 'item' : 'items'}.`;
+
+      return { summary, quests, habits, shifts, goals, partnerTasks };
+    },
+  };
+}
+
+function createLightenDaySchema(
+  validTaskIds: Set<string>,
+  validFutureDates: string[]
+): SystemAISchema<LightenDayAIResponse> {
+  const defaultNextDate = validFutureDates[0] ?? '';
+  return {
+    name: 'LightenDay',
+    jsonHint:
+      '{"headline":"Keep 1 priority, defer 2 to lighter days.","keepIds":["id1"],"deferrals":[{"taskId":"id2","newDateKey":"YYYY-MM-DD","reason":"Post-call recovery"}],"shrinks":[{"taskId":"id3","newTitle":"15m light review","newDifficulty":"E","reason":"Low energy"}]}',
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        headline: { type: 'string', description: 'Short 1-sentence rebalance summary.' },
+        keepIds: { type: 'array', items: { type: 'string' } },
+        deferrals: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              taskId: { type: 'string' },
+              newDateKey: { type: 'string' },
+              reason: { type: 'string' },
+            },
+            required: ['taskId', 'newDateKey', 'reason'],
+          },
+        },
+        shrinks: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              taskId: { type: 'string' },
+              newTitle: { type: 'string' },
+              newDifficulty: { type: 'string', enum: ['E', 'D', 'C'] },
+              reason: { type: 'string' },
+            },
+            required: ['taskId', 'newTitle', 'newDifficulty', 'reason'],
+          },
+        },
+      },
+      required: ['headline', 'keepIds', 'deferrals', 'shrinks'],
+    },
+    validate: (raw: unknown): LightenDayAIResponse | null => {
+      if (!raw || typeof raw !== 'object') return null;
+      const obj = raw as Record<string, unknown>;
+      const seen = new Set<string>();
+      const keepIds: string[] = [];
+      for (const id of Array.isArray(obj.keepIds) ? obj.keepIds : []) {
+        const s = String(id ?? '').trim();
+        if (s && validTaskIds.has(s) && !seen.has(s)) {
+          seen.add(s);
+          keepIds.push(s);
+        }
+      }
+
+      const deferrals: LightenDayDeferral[] = [];
+      for (const item of Array.isArray(obj.deferrals) ? obj.deferrals : []) {
+        if (!item || typeof item !== 'object') continue;
+        const d = item as Record<string, unknown>;
+        const taskId = String(d.taskId ?? '').trim();
+        if (!taskId || !validTaskIds.has(taskId) || seen.has(taskId)) continue;
+        const rawDate = String(d.newDateKey ?? '').trim();
+        const newDateKey = ISO_DATE_RE.test(rawDate) ? rawDate : defaultNextDate;
+        if (!newDateKey) continue;
+        const reason = stripEmojis(String(d.reason ?? 'Moved to lighter day')).trim().slice(0, 80);
+        seen.add(taskId);
+        deferrals.push({ taskId, newDateKey, reason });
+      }
+
+      const shrinks: LightenDayShrink[] = [];
+      for (const item of Array.isArray(obj.shrinks) ? obj.shrinks : []) {
+        if (!item || typeof item !== 'object') continue;
+        const s = item as Record<string, unknown>;
+        const taskId = String(s.taskId ?? '').trim();
+        if (!taskId || !validTaskIds.has(taskId) || seen.has(taskId)) continue;
+        const newTitle = stripEmojis(String(s.newTitle ?? '')).trim().slice(0, 100);
+        if (!newTitle) continue;
+        const rawRank = String(s.newDifficulty ?? 'E').toUpperCase();
+        const newDifficulty = (['E', 'D', 'C'].includes(rawRank) ? rawRank : 'E') as 'E' | 'D' | 'C';
+        const reason = stripEmojis(String(s.reason ?? 'Reduced for recovery')).trim().slice(0, 80);
+        seen.add(taskId);
+        shrinks.push({ taskId, newTitle, newDifficulty, reason });
+      }
+
+      // Ensure any unmentioned valid task defaults to keep
+      for (const id of validTaskIds) {
+        if (!seen.has(id)) keepIds.push(id);
+      }
+
+      if (deferrals.length === 0 && shrinks.length === 0 && keepIds.length === 0) return null;
+
+      const headline =
+        stripEmojis(String(obj.headline ?? '')).trim().slice(0, 120) ||
+        `Keeping ${keepIds.length}, shrinking ${shrinks.length}, moving ${deferrals.length} to lighter days.`;
+
+      return { headline, keepIds, deferrals, shrinks };
+    },
+  };
+}
+
+async function runStructuredSmartAI<T>(params: {
+  task:
+    | 'capture'
+    | 'lighten_day'
+    | 'copilot'
+    | 'daily_plan'
+    | 'auto_schedule'
+    | 'coach_insights';
+  system: string;
+  userPrompt: string;
+  schema: SystemAISchema<T>;
+  maxTokens: number;
+  tier?: GeminiModelTier;
+  thinkingLevel?: 'minimal' | 'low' | 'medium' | 'high';
+  cacheable?: boolean;
+  userKey: string;
+}): Promise<CallSystemAIResult<T>> {
+  const userQuota = getOrResetUserQuota(params.userKey);
+  pruneCacheIfNeeded();
+
+  // Fast <5ms in-memory cache hit for identical state on planning/coaching/capture routes
+  const cacheKey = params.cacheable
+    ? `smart:${params.task}:${crypto
+        .createHash('sha256')
+        .update(`${params.task}|${params.userPrompt}`)
+        .digest('hex')
+        .slice(0, 24)}`
+    : null;
+  if (cacheKey) {
+    const cached = responseCache.get(cacheKey);
+    if (cached && Date.now() - cached.createdAt < SMART_AI_CACHE_TTL_MS) {
+      return {
+        data: cached.data as T,
+        provider: cached.provider,
+        model: cached.model,
+        cached: true,
+        fallbackUsed: Boolean(cached.fallbackUsed),
+        quotaUsed: userQuota.count,
+        quotaRemaining: Math.max(0, DAILY_AI_LIMIT - userQuota.count),
+        dailyLimit: DAILY_AI_LIMIT,
+      };
+    }
+  }
+
+  if (userQuota.count >= DAILY_AI_LIMIT) {
+    throw new SystemAIError('[SYSTEM] Daily AI quota reached.', 429, { quotaExceeded: true });
+  }
+  if (userQuota.inFlight) {
+    throw new SystemAIError('[SYSTEM] Request already in progress. Wait a moment.', 429);
+  }
+
+  userQuota.inFlight = true;
+  try {
+    const defaultRoute = resolveGeminiTierForTask(params.task);
+    const preferredModel =
+      params.tier === 'fast'
+        ? GEMINI_LITE_MODEL
+        : params.tier === 'helium'
+          ? GEMINI_FLASH_MODEL
+          : defaultRoute.model;
+    const preferredThinking =
+      params.thinkingLevel ??
+      (params.tier === 'fast' ? 'minimal' : defaultRoute.thinkingLevel);
+
+    let provider: AIProviderName = 'gemini';
+    let model = preferredModel;
+    let rawText = '';
+    let fallbackUsed = false;
+
+    const geminiAvailable = hasUsableGeminiKey();
+    const groqAvailable = hasUsableGroqKey();
+
+    if (!geminiAvailable && !groqAvailable) {
+      throw new SystemAIError(
+        '[SYSTEM] AI is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets.',
+        503
+      );
+    }
+
+    if (geminiAvailable) {
+      try {
+        const res = await invokeGemini({
+          task: params.task,
+          system: params.system,
+          userPrompt: params.userPrompt,
+          schema: params.schema,
+          model: preferredModel,
+          thinkingLevel: preferredThinking,
+        });
+        rawText = res.text;
+        model = res.model;
+        provider = 'gemini';
+      } catch (err) {
+        if (groqAvailable && shouldFallbackToGroq(err)) {
+          const groqRes = await invokeGroq({
+            task: params.task,
+            system: params.system,
+            userPrompt: params.userPrompt,
+            schema: params.schema,
+            maxTokens: params.maxTokens,
+          });
+          rawText = groqRes.text;
+          model = groqRes.model;
+          provider = 'groq';
+          fallbackUsed = true;
+        } else {
+          throw formatActionableGeminiError(err);
+        }
+      }
+    } else {
+      const groqRes = await invokeGroq({
+        task: params.task,
+        system: params.system,
+        userPrompt: params.userPrompt,
+        schema: params.schema,
+        maxTokens: params.maxTokens,
+      });
+      rawText = groqRes.text;
+      model = groqRes.model;
+      provider = 'groq';
+    }
+
+    let validated: T | null = null;
+    try {
+      validated = params.schema.validate(parseJsonFromText(rawText));
+    } catch {
+      validated = null;
+    }
+
+    // Safety net: if fast unconstrained JSON failed validation on Gemini, retry once with strict JSON schema
+    if (!validated && provider === 'gemini' && geminiAvailable) {
+      try {
+        const strictRes = await invokeGemini({
+          task: params.task,
+          system: params.system,
+          userPrompt: params.userPrompt,
+          schema: params.schema,
+          model: GEMINI_LITE_MODEL,
+          thinkingLevel: 'minimal',
+          useStrictSchema: true,
+        });
+        model = strictRes.model;
+        validated = params.schema.validate(parseJsonFromText(strictRes.text));
+      } catch {
+        validated = null;
+      }
+    }
+
+    if (!validated) {
+      throw new SystemAIError('[SYSTEM] Could not structure that request. Try rephrasing briefly.', 502);
+    }
+
+    if (cacheKey) {
+      responseCache.set(cacheKey, {
+        data: validated,
+        provider,
+        model,
+        fallbackUsed,
+        createdAt: Date.now(),
+      });
+    }
+
+    userQuota.count += 1;
+    userQuota.lastCallAt = Date.now();
+    userQuota.lastProvider = {
+      provider,
+      model,
+      answeredAt: new Date().toISOString(),
+    };
+
+    return {
+      data: validated,
+      provider,
+      model,
+      cached: false,
+      fallbackUsed,
+      quotaUsed: userQuota.count,
+      quotaRemaining: Math.max(0, DAILY_AI_LIMIT - userQuota.count),
+      dailyLimit: DAILY_AI_LIMIT,
+    };
+  } finally {
+    userQuota.inFlight = false;
+  }
+}
+
+export async function callSmartCaptureAI(params: {
+  text: string;
+  todayKey: string;
+  goals: string[];
+  hasPartner: boolean;
+  partnerName?: string;
+  userKey: string;
+}): Promise<CallSystemAIResult<SmartCaptureAIResponse>> {
+  const cleanText = params.text.trim().slice(0, 500);
+  const schema = createSmartCaptureSchema(params.todayKey);
+  const calendarRef = buildUpcomingCalendarReference(params.todayKey, 14);
+  const goalsRef = params.goals.length > 0 ? params.goals.slice(0, 8).join('; ') : 'None';
+  const partnerNote = params.hasPartner
+    ? `User is paired with partner "${params.partnerName || 'Partner'}". Route clearly shared/couple tasks (e.g., "with partner", "date night", "together", "shared") to partnerTasks.`
+    : 'User has no paired partner; keep partnerTasks empty.';
+
+  const system =
+    'You are a fast structured command parser for a daily quest, habit, goal, and shift-rota app. Output strict valid JSON matching the schema. No emojis, no filler.';
+  const userPrompt = `Today is ${params.todayKey}. Upcoming dates: ${calendarRef}.
+Active goals: ${goalsRef}.
+${partnerNote}
+User input: "${cleanText}"
+
+Classify every distinct actionable item in the input into:
+- quests: one-off tasks/sessions with resolved YYYY-MM-DD dateKey (default ${params.todayKey}), difficulty (E=5-15m, D=15-30m, C=30-45m, B=45-60m, A=60m+), minutes, category, and optional matching goalTitle from Active goals.
+- habits: recurring routines ("every day", "daily", "weekdays", "weekends") with cadence. Apply Atomic Habits Two-Minute Rule: keep new habit difficulty E or D unless the user specifies an intense duration, so the habit stays low-friction and sustainable.
+- shifts: work/medical rota mentions ("24h call", "on call", "night shift", "post-call", "day off", "clinic shift") with resolved YYYY-MM-DD dateKey and shiftType. If "24h call" on date D, also add post_call on ${addDaysToIso(params.todayKey, 1)} style D+1 ONLY if not already specified.
+- goals: multi-day objectives with targetDays and dailyMinutes (only when clearly a multi-week goal, not a single task).
+- partnerTasks: shared tasks with partner (only if paired).
+Return JSON only.`;
+
+  return runStructuredSmartAI({
+    task: 'capture',
+    system,
+    userPrompt,
+    schema,
+    maxTokens: 520,
+    tier: 'fast',
+    thinkingLevel: 'minimal',
+    cacheable: true,
+    userKey: params.userKey,
+  });
+}
+
+function formatCompactUpcomingDays(
+  days: Array<{
+    dateKey: string;
+    dayLabel: string;
+    shiftLabel: string;
+    freeMinutes: number;
+    existingTaskCount: number;
+  }>
+): string {
+  if (days.length === 0) return 'None';
+  return days
+    .map((d) => `${d.dateKey}(${d.dayLabel})|${d.shiftLabel}|${d.freeMinutes}m free|${d.existingTaskCount} tasks`)
+    .join('\n');
+}
+
+export async function callLightenDayAI(params: {
+  todayKey: string;
+  energyLevel: 'post_call' | 'exhausted' | 'packed';
+  todayShiftLabel: string;
+  pendingTasks: Array<{
+    id: string;
+    title: string;
+    difficulty: string;
+    category: string;
+    isGoalTask: boolean;
+    isHabit: boolean;
+  }>;
+  upcomingDays: Array<{
+    dateKey: string;
+    dayLabel: string;
+    shiftLabel: string;
+    freeMinutes: number;
+    existingTaskCount: number;
+  }>;
+  userKey: string;
+}): Promise<CallSystemAIResult<LightenDayAIResponse>> {
+  const validIds = new Set(params.pendingTasks.map((t) => t.id));
+  const futureDates = params.upcomingDays.map((d) => d.dateKey);
+  const schema = createLightenDaySchema(validIds, futureDates);
+
+  const energyDesc =
+    params.energyLevel === 'post_call'
+      ? 'Post-call recovery — protect sleep, keep at most 1 tiny 10-15m anchor, defer heavy blocks.'
+      : params.energyLevel === 'exhausted'
+        ? 'Low energy / exhausted — shrink 1-2 essential items to 10-15m E/D rank, defer heavy work to high-capacity days.'
+        : 'Packed schedule — keep 1-2 quick wins today and defer non-urgent heavy quests to upcoming lighter days.';
+
+  const pendingLines = params.pendingTasks
+    .map(
+      (t) =>
+        `${t.id}|${t.difficulty}|${t.category}${t.isHabit ? '|habit' : ''}${t.isGoalTask ? '|goal' : ''}|${t.title}`
+    )
+    .join('\n');
+
+  const system =
+    'You are a pragmatic daily schedule triager grounded in Atomic Habits (Two-Minute Rule & Never Miss Twice) and Tiny Habits (B = MAP). When energy is low or post-call, protect sleep and identity momentum by shrinking 1-2 essential items into a 2-to-10 minute E-rank gateway version and deferring heavy blocks to high-capacity days. Output strict valid JSON only. No emojis.';
+  const userPrompt = `Today: ${params.todayKey} (${params.todayShiftLabel}).
+User state: ${energyDesc}
+
+Pending tasks (id|rank|cat|title):
+${pendingLines || 'None'}
+
+Upcoming 7 days (date|shift|free|tasks):
+${formatCompactUpcomingDays(params.upcomingDays)}
+
+Rules:
+- Put every task ID in EXACTLY ONE of: keepIds, deferrals, or shrinks.
+- Two-Minute Rule & Never Miss Twice: shrink 1-2 core habits/quests into tiny 2-10m E-rank gateway reps.
+- Defer heavy (C/B/A/S) tasks to high-free-minute dates above. Crisp reasons (<10 words).
+Return JSON only.`;
+
+  return runStructuredSmartAI({
+    task: 'lighten_day',
+    system,
+    userPrompt,
+    schema,
+    maxTokens: 520,
+    tier: 'fast',
+    thinkingLevel: 'minimal',
+    cacheable: true,
+    userKey: params.userKey,
+  });
+}
+
+// ============================================================================
+// Deep AI Co-Pilot, Daily Planner, Calendar Auto-Scheduler, Coach & Voice
+// ============================================================================
+
+let cachedAudioAiClient: GoogleGenAI | null = null;
+let cachedAudioAiKey = '';
+
+function getAudioGeminiClient(): GoogleGenAI | null {
+  const key = process.env.GEMINI_API_KEY?.trim() || '';
+  if (!key || !hasUsableGeminiKey()) return null;
+  if (!cachedAudioAiClient || cachedAudioAiKey !== key) {
+    cachedAudioAiClient = new GoogleGenAI({
+      apiKey: key,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+    cachedAudioAiKey = key;
+  }
+  return cachedAudioAiClient;
+}
+
+export type CoPilotActionType =
+  | 'create_task'
+  | 'move_task'
+  | 'shrink_task'
+  | 'split_task'
+  | 'delete_task'
+  | 'create_habit'
+  | 'update_habit'
+  | 'paint_shift'
+  | 'create_goal'
+  | 'create_partner_task';
+
+export interface CoPilotProposedAction {
+  type: CoPilotActionType;
+  label: string;
+  reason?: string;
+  taskId?: string;
+  habitId?: string;
+  title?: string;
+  dateKey?: string;
+  difficulty?: 'E' | 'D' | 'C' | 'B' | 'A';
+  minutes?: number;
+  category?: 'Study' | 'Fitness' | 'Work' | 'Health' | 'Personal' | 'Other';
+  goalTitle?: string;
+  cadence?: 'daily' | 'weekdays' | 'weekends';
+  shiftPolicy?: 'always' | 'skip_call_24h' | 'light_on_post_call';
+  timeOfDay?: 'morning' | 'afternoon' | 'evening' | 'anytime';
+  paused?: boolean;
+  shiftType?: 'normal_work' | 'call_24h' | 'night' | 'post_call' | 'day_off';
+  targetDays?: number;
+  timeSlotLabel?: string;
+  splitParts?: Array<{ title: string; dateKey: string; difficulty: 'E' | 'D' | 'C' }>;
+}
+
+export interface CoPilotAIResponse {
+  reply: string;
+  actions: CoPilotProposedAction[];
+  followUpSuggestions: string[];
+}
+
+export interface DailyPlanBlock {
+  taskId: string;
+  period: 'morning' | 'afternoon' | 'evening';
+  timeSlotLabel: string;
+  reason: string;
+}
+
+export interface DailyPlanDeferral {
+  taskId: string;
+  newDateKey: string;
+  reason: string;
+}
+
+export interface DailyPlanAIResponse {
+  summary: string;
+  blocks: DailyPlanBlock[];
+  deferrals: DailyPlanDeferral[];
+}
+
+export interface AutoScheduleMove {
+  taskId: string;
+  fromDate: string;
+  toDate: string;
+  timeSlotLabel: string;
+  reason: string;
+}
+
+export interface AutoScheduleAIResponse {
+  summary: string;
+  moves: AutoScheduleMove[];
+}
+
+export interface CoachInsightItem {
+  id: string;
+  title: string;
+  observation: string;
+  recommendation: string;
+  fixAction?: CoPilotProposedAction;
+}
+
+export interface CoachInsightsAIResponse {
+  insights: CoachInsightItem[];
+}
+
+const VALID_ACTION_TYPES = new Set<CoPilotActionType>([
+  'create_task',
+  'move_task',
+  'shrink_task',
+  'split_task',
+  'delete_task',
+  'create_habit',
+  'update_habit',
+  'paint_shift',
+  'create_goal',
+  'create_partner_task',
+]);
+
+function sanitizeProposedAction(
+  raw: unknown,
+  todayKey: string,
+  validTaskIds: Set<string>,
+  validHabitIds: Set<string>
+): CoPilotProposedAction | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const type = String(o.type ?? '').trim() as CoPilotActionType;
+  if (!VALID_ACTION_TYPES.has(type)) return null;
+
+  const cleanDate =
+    typeof o.dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.dateKey.trim())
+      ? o.dateKey.trim()
+      : todayKey;
+  const rawDiff = String(o.difficulty ?? 'D').toUpperCase();
+  const difficulty: 'E' | 'D' | 'C' | 'B' | 'A' =
+    rawDiff === 'E' || rawDiff === 'D' || rawDiff === 'C' || rawDiff === 'B' || rawDiff === 'A'
+      ? rawDiff
+      : 'D';
+  const rawCat = String(o.category ?? 'Other').trim();
+  const category: CoPilotProposedAction['category'] =
+    rawCat === 'Study' ||
+    rawCat === 'Fitness' ||
+    rawCat === 'Work' ||
+    rawCat === 'Health' ||
+    rawCat === 'Personal'
+      ? rawCat
+      : 'Other';
+  const minutes = Math.max(5, Math.min(240, Math.round(Number(o.minutes ?? 25)) || 25));
+  const title = stripEmojis(String(o.title ?? '')).trim().slice(0, 120);
+  const label = stripEmojis(String(o.label ?? '')).trim().slice(0, 110);
+  const reason = stripEmojis(String(o.reason ?? '')).trim().slice(0, 110) || undefined;
+  const taskId = typeof o.taskId === 'string' ? o.taskId.trim() : '';
+  const habitId = typeof o.habitId === 'string' ? o.habitId.trim() : '';
+
+  if (type === 'move_task' || type === 'shrink_task' || type === 'split_task' || type === 'delete_task') {
+    if (!taskId || !validTaskIds.has(taskId)) return null;
+  }
+  if (type === 'update_habit') {
+    if (!habitId || !validHabitIds.has(habitId)) return null;
+  }
+  if (
+    (type === 'create_task' ||
+      type === 'create_habit' ||
+      type === 'create_goal' ||
+      type === 'create_partner_task') &&
+    !title
+  ) {
+    return null;
+  }
+
+  const out: CoPilotProposedAction = {
+    type,
+    label: label || title || `Apply ${type.replace('_', ' ')}`,
+    ...(reason ? { reason } : {}),
+  };
+
+  if (taskId) out.taskId = taskId;
+  if (habitId) out.habitId = habitId;
+  if (title) out.title = title;
+  out.dateKey = cleanDate;
+  out.difficulty = difficulty;
+  out.minutes = minutes;
+  out.category = category;
+
+  if (typeof o.goalTitle === 'string' && o.goalTitle.trim()) {
+    out.goalTitle = stripEmojis(o.goalTitle).trim().slice(0, 80);
+  }
+  if (o.cadence === 'daily' || o.cadence === 'weekdays' || o.cadence === 'weekends') {
+    out.cadence = o.cadence;
+  }
+  if (
+    o.shiftPolicy === 'always' ||
+    o.shiftPolicy === 'skip_call_24h' ||
+    o.shiftPolicy === 'light_on_post_call'
+  ) {
+    out.shiftPolicy = o.shiftPolicy;
+  }
+  if (
+    o.timeOfDay === 'morning' ||
+    o.timeOfDay === 'afternoon' ||
+    o.timeOfDay === 'evening' ||
+    o.timeOfDay === 'anytime'
+  ) {
+    out.timeOfDay = o.timeOfDay;
+  }
+  if (typeof o.paused === 'boolean') {
+    out.paused = o.paused;
+  }
+  if (
+    o.shiftType === 'normal_work' ||
+    o.shiftType === 'call_24h' ||
+    o.shiftType === 'night' ||
+    o.shiftType === 'post_call' ||
+    o.shiftType === 'day_off'
+  ) {
+    out.shiftType = o.shiftType;
+  } else if (type === 'paint_shift') {
+    return null;
+  }
+  if (typeof o.targetDays === 'number' && Number.isFinite(o.targetDays)) {
+    out.targetDays = Math.max(7, Math.min(365, Math.round(o.targetDays)));
+  }
+  if (typeof o.timeSlotLabel === 'string' && o.timeSlotLabel.trim()) {
+    out.timeSlotLabel = stripEmojis(o.timeSlotLabel).trim().slice(0, 32);
+  }
+  if (type === 'split_task' && Array.isArray(o.splitParts)) {
+    const parts = o.splitParts
+      .slice(0, 4)
+      .map((p) => {
+        if (!p || typeof p !== 'object') return null;
+        const po = p as Record<string, unknown>;
+        const pTitle = stripEmojis(String(po.title ?? '')).trim().slice(0, 100);
+        const pDate =
+          typeof po.dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(po.dateKey.trim())
+            ? po.dateKey.trim()
+            : cleanDate;
+        const pDiffRaw = String(po.difficulty ?? 'D').toUpperCase();
+        const pDiff: 'E' | 'D' | 'C' = pDiffRaw === 'E' || pDiffRaw === 'C' ? pDiffRaw : 'D';
+        if (!pTitle) return null;
+        return { title: pTitle, dateKey: pDate, difficulty: pDiff };
+      })
+      .filter((x): x is { title: string; dateKey: string; difficulty: 'E' | 'D' | 'C' } => Boolean(x));
+    if (parts.length < 2) return null;
+    out.splitParts = parts;
+  }
+
+  return out;
+}
+
+const COPILOT_ACTION_JSON_SCHEMA = {
+  type: 'object',
+  properties: {
+    type: {
+      type: 'string',
+      enum: [
+        'create_task',
+        'move_task',
+        'shrink_task',
+        'split_task',
+        'delete_task',
+        'create_habit',
+        'update_habit',
+        'paint_shift',
+        'create_goal',
+        'create_partner_task',
+      ],
+    },
+    label: { type: 'string' },
+    reason: { type: 'string' },
+    taskId: { type: 'string' },
+    habitId: { type: 'string' },
+    title: { type: 'string' },
+    dateKey: { type: 'string' },
+    difficulty: { type: 'string', enum: ['E', 'D', 'C', 'B', 'A'] },
+    minutes: { type: 'number' },
+    category: { type: 'string', enum: ['Study', 'Fitness', 'Work', 'Health', 'Personal', 'Other'] },
+    goalTitle: { type: 'string' },
+    cadence: { type: 'string', enum: ['daily', 'weekdays', 'weekends'] },
+    shiftPolicy: { type: 'string', enum: ['always', 'skip_call_24h', 'light_on_post_call'] },
+    timeOfDay: { type: 'string', enum: ['morning', 'afternoon', 'evening', 'anytime'] },
+    paused: { type: 'boolean' },
+    shiftType: { type: 'string', enum: ['normal_work', 'call_24h', 'night', 'post_call', 'day_off'] },
+    targetDays: { type: 'number' },
+    timeSlotLabel: { type: 'string' },
+    splitParts: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          dateKey: { type: 'string' },
+          difficulty: { type: 'string', enum: ['E', 'D', 'C'] },
+        },
+        required: ['title', 'dateKey', 'difficulty'],
+      },
+    },
+  },
+  required: ['type', 'label'],
+};
+
+export async function callCoPilotAI(params: {
+  message: string;
+  history: Array<{ role: 'user' | 'assistant'; text: string }>;
+  activeTab: string;
+  todayKey: string;
+  todayShiftLabel: string;
+  todayFreeMinutes: number;
+  tasks: Array<{
+    id: string;
+    title: string;
+    scheduledDate: string;
+    difficulty: string;
+    minutes?: number;
+    completed: boolean;
+    isHabit: boolean;
+    goalTitle?: string;
+    timeSlotLabel?: string;
+  }>;
+  habits: Array<{
+    id: string;
+    title: string;
+    difficulty: string;
+    scheduleLabel: string;
+    shiftPolicy: string;
+    timeOfDay?: string;
+    paused: boolean;
+    completed7d: number;
+  }>;
+  goals: Array<{
+    id: string;
+    title: string;
+    category: string;
+    progressPct: number;
+    paused: boolean;
+  }>;
+  upcomingDays: Array<{
+    dateKey: string;
+    dayLabel: string;
+    shiftLabel: string;
+    freeMinutes: number;
+    existingTaskCount: number;
+  }>;
+  hasPartner: boolean;
+  partnerName?: string;
+  userKey: string;
+}): Promise<CallSystemAIResult<CoPilotAIResponse>> {
+  const validTaskIds = new Set(params.tasks.map((t) => t.id));
+  const validHabitIds = new Set(params.habits.map((h) => h.id));
+
+  const schema: SystemAISchema<CoPilotAIResponse> = {
+    name: 'copilot_response',
+    jsonHint:
+      '{"reply":"2-3 crisp sentences","actions":[{"type":"create_task|move_task|shrink_task|split_task|delete_task|create_habit|update_habit|paint_shift|create_goal|create_partner_task","label":"short action label","reason":"why","taskId":"existing id if editing","habitId":"existing id if updating habit","title":"title","dateKey":"YYYY-MM-DD","difficulty":"E|D|C|B|A","minutes":20,"category":"Study|Fitness|Work|Health|Personal|Other","cadence":"daily|weekdays|weekends","shiftPolicy":"always|skip_call_24h|light_on_post_call","timeOfDay":"morning|afternoon|evening|anytime","shiftType":"normal_work|call_24h|night|post_call|day_off","targetDays":30,"timeSlotLabel":"Morning · 20m","splitParts":[{"title":"Part 1","dateKey":"YYYY-MM-DD","difficulty":"D"}]}],"followUpSuggestions":["chip 1","chip 2"]}',
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        reply: { type: 'string' },
+        actions: { type: 'array', items: COPILOT_ACTION_JSON_SCHEMA },
+        followUpSuggestions: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['reply', 'actions', 'followUpSuggestions'],
+    },
+    validate: (raw) => {
+      if (!raw || typeof raw !== 'object') return null;
+      const obj = raw as Record<string, unknown>;
+      const reply = stripEmojis(String(obj.reply ?? '')).trim().slice(0, 700);
+      if (!reply) return null;
+      const actions = Array.isArray(obj.actions)
+        ? obj.actions
+            .slice(0, 12)
+            .map((a) => sanitizeProposedAction(a, params.todayKey, validTaskIds, validHabitIds))
+            .filter((x): x is CoPilotProposedAction => Boolean(x))
+        : [];
+      const followUpSuggestions = Array.isArray(obj.followUpSuggestions)
+        ? obj.followUpSuggestions
+            .slice(0, 3)
+            .map((s) => stripEmojis(String(s ?? '')).trim().slice(0, 48))
+            .filter(Boolean)
+        : [];
+      return { reply, actions, followUpSuggestions };
+    },
+  };
+
+  const recentHistory = params.history
+    .slice(-4)
+    .map((m) => `${m.role === 'user' ? 'User' : 'AI'}: ${m.text.slice(0, 180)}`)
+    .join('\n');
+
+  const compactTasks =
+    params.tasks
+      .map(
+        (t) =>
+          `${t.id}|${t.scheduledDate}|${t.difficulty}|${t.minutes ?? 30}m${t.completed ? '|done' : ''}${t.isHabit ? '|habit' : ''}${t.goalTitle ? `|goal:${t.goalTitle}` : ''}|${t.title}`
+      )
+      .join('\n') || 'None';
+  const compactHabits =
+    params.habits
+      .map(
+        (h) =>
+          `${h.id}|${h.difficulty}|${h.scheduleLabel}|${h.shiftPolicy}|${h.timeOfDay ?? 'anytime'}|7d:${h.completed7d}${h.paused ? '|paused' : ''}|${h.title}`
+      )
+      .join('\n') || 'None';
+  const compactGoals =
+    params.goals
+      .map((g) => `${g.title} (${g.category}, ${g.progressPct}%${g.paused ? ', paused' : ''})`)
+      .join('; ') || 'None';
+
+  const calendarRef = buildUpcomingCalendarReference(params.todayKey, 14);
+  const useHeliumDeep = shouldElevateCoPilotToHelium(params.message);
+  const system = `You are ARISE AI Co-Pilot, a sharp, warm personal planner and evidence-based habit coach for shift workers. Answer concisely (2-3 short sentences, no emojis, no filler).
+${BEHAVIORAL_SCIENCE_PLAYBOOK}
+For habits, apply Habit Stacking (explicit anchor cue), Two-Minute Rule (E/D gateway), Never Miss Twice, and shiftPolicy (skip_call_24h or light_on_post_call). Populate actions using ONLY real taskId/habitId values from context; the user previews before applying.`;
+
+  const userPrompt = `Today: ${params.todayKey} (${params.todayShiftLabel}, ${params.todayFreeMinutes}m free) | Tab: ${params.activeTab} | Partner: ${params.hasPartner ? params.partnerName || 'Partner' : 'No'}
+Dates: ${calendarRef}
+
+Upcoming 14d (date|shift|free|tasks):
+${formatCompactUpcomingDays(params.upcomingDays)}
+
+Tasks (id|date|rank|mins|title):
+${compactTasks}
+
+Habits (id|rank|cadence|policy|time|7d|title):
+${compactHabits}
+
+Goals: ${compactGoals}
+${recentHistory ? `\nHistory:\n${recentHistory}` : ''}
+Request: "${params.message.trim().slice(0, 600)}"
+
+Rules:
+- Only include actions clearly requested/implied. Never invent taskId or habitId.
+- move_task: pick YYYY-MM-DD with good freeMinutes + optional timeSlotLabel.
+- shrink_task: smaller Two-Minute Rule title + lower rank (E/D/C).
+- split_task: 2-3 spaced splitParts across suitable dates.
+- create_habit/update_habit: anchor cue in reason, realistic timeOfDay, shiftPolicy when on call/nights.
+- 2-3 crisp followUpSuggestions (<6 words each). Return strict JSON only.`;
+
+  return runStructuredSmartAI({
+    task: 'copilot',
+    system,
+    userPrompt,
+    schema,
+    maxTokens: 900,
+    tier: useHeliumDeep ? 'helium' : 'fast',
+    thinkingLevel: 'minimal',
+    userKey: params.userKey,
+  });
+}
+
+export async function callDailyPlanAI(params: {
+  todayKey: string;
+  todayShiftLabel: string;
+  todayFreeMinutes: number;
+  sleepStart: string;
+  sleepEnd: string;
+  pendingTasks: Array<{
+    id: string;
+    title: string;
+    difficulty: string;
+    minutes: number;
+    isHabit: boolean;
+    timeOfDay?: string;
+    goalTitle?: string;
+  }>;
+  upcomingDays: Array<{
+    dateKey: string;
+    dayLabel: string;
+    shiftLabel: string;
+    freeMinutes: number;
+    existingTaskCount: number;
+  }>;
+  userKey: string;
+}): Promise<CallSystemAIResult<DailyPlanAIResponse>> {
+  const validTaskIds = new Set(params.pendingTasks.map((t) => t.id));
+  const validFutureDates = new Set(params.upcomingDays.map((d) => d.dateKey));
+
+  const schema: SystemAISchema<DailyPlanAIResponse> = {
+    name: 'daily_plan',
+    jsonHint:
+      '{"summary":"1-sentence plan","blocks":[{"taskId":"id","period":"morning|afternoon|evening","timeSlotLabel":"07:15 · Pre-shift","reason":"concise cue reason"}],"deferrals":[{"taskId":"id","newDateKey":"YYYY-MM-DD","reason":"overflow reason"}]}',
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        summary: { type: 'string' },
+        blocks: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              taskId: { type: 'string' },
+              period: { type: 'string', enum: ['morning', 'afternoon', 'evening'] },
+              timeSlotLabel: { type: 'string' },
+              reason: { type: 'string' },
+            },
+            required: ['taskId', 'period', 'timeSlotLabel', 'reason'],
+          },
+        },
+        deferrals: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              taskId: { type: 'string' },
+              newDateKey: { type: 'string' },
+              reason: { type: 'string' },
+            },
+            required: ['taskId', 'newDateKey', 'reason'],
+          },
+        },
+      },
+      required: ['summary', 'blocks', 'deferrals'],
+    },
+    validate: (raw) => {
+      if (!raw || typeof raw !== 'object') return null;
+      const obj = raw as Record<string, unknown>;
+      const seen = new Set<string>();
+      const blocks: DailyPlanBlock[] = [];
+      const deferrals: DailyPlanDeferral[] = [];
+
+      if (Array.isArray(obj.blocks)) {
+        for (const item of obj.blocks) {
+          if (!item || typeof item !== 'object') continue;
+          const o = item as Record<string, unknown>;
+          const taskId = String(o.taskId ?? '').trim();
+          if (!validTaskIds.has(taskId) || seen.has(taskId)) continue;
+          const period =
+            o.period === 'morning' || o.period === 'afternoon' || o.period === 'evening'
+              ? o.period
+              : 'afternoon';
+          const timeSlotLabel =
+            stripEmojis(String(o.timeSlotLabel ?? '')).trim().slice(0, 32) ||
+            (period === 'morning' ? 'Morning' : period === 'evening' ? 'Evening' : 'Afternoon');
+          const reason =
+            stripEmojis(String(o.reason ?? '')).trim().slice(0, 90) || 'Fits today shift window.';
+          seen.add(taskId);
+          blocks.push({ taskId, period, timeSlotLabel, reason });
+        }
+      }
+
+      if (Array.isArray(obj.deferrals)) {
+        for (const item of obj.deferrals) {
+          if (!item || typeof item !== 'object') continue;
+          const o = item as Record<string, unknown>;
+          const taskId = String(o.taskId ?? '').trim();
+          const newDateKey = String(o.newDateKey ?? '').trim();
+          if (!validTaskIds.has(taskId) || seen.has(taskId)) continue;
+          if (!validFutureDates.has(newDateKey)) continue;
+          const reason =
+            stripEmojis(String(o.reason ?? '')).trim().slice(0, 90) ||
+            'Over today capacity; moved to lighter day.';
+          seen.add(taskId);
+          deferrals.push({ taskId, newDateKey, reason });
+        }
+      }
+
+      // Ensure any unplaced pending task gets a sensible slot
+      for (const t of params.pendingTasks) {
+        if (!seen.has(t.id)) {
+          blocks.push({
+            taskId: t.id,
+            period: 'afternoon',
+            timeSlotLabel: 'Flexible window',
+            reason: 'Fits remaining focus window.',
+          });
+        }
+      }
+
+      const summary =
+        stripEmojis(String(obj.summary ?? '')).trim().slice(0, 150) ||
+        `Scheduled ${blocks.length} items around your ${params.todayShiftLabel} window.`;
+
+      return { summary, blocks, deferrals };
+    },
+  };
+
+  const pendingLines = params.pendingTasks
+    .map(
+      (t) =>
+        `${t.id}|${t.difficulty}|${t.minutes}m${t.isHabit ? '|habit' : ''}${t.timeOfDay ? `|${t.timeOfDay}` : ''}${t.goalTitle ? `|goal:${t.goalTitle}` : ''}|${t.title}`
+    )
+    .join('\n');
+
+  const system = `You are a shift-aware daily planner grounded in Implementation Intentions (Gollwitzer) and Atomic Habits (Habit Stacking & energy alignment). Assign pending tasks to Morning, Afternoon, or Evening blocks anchored to daily cues (e.g. pre-shift, after coffee, post-shift unwind) respecting shift & free minutes. Defer only true overflow. Output strict valid JSON only. No emojis.`;
+  const userPrompt = `Today: ${params.todayKey} | Shift: ${params.todayShiftLabel} | Free: ${params.todayFreeMinutes}m | Sleep: ${params.sleepStart}-${params.sleepEnd}
+
+Pending today (id|rank|mins|title):
+${pendingLines || 'None'}
+
+Upcoming days (for overflow only if total mins > ${params.todayFreeMinutes}m):
+${formatCompactUpcomingDays(params.upcomingDays)}
+
+Rules:
+- Put every taskId in either blocks OR deferrals (never both).
+- Concrete cue in timeSlotLabel (<28 chars, e.g. "07:15 · Pre-shift", "18:30 · Post-shift").
+- Respect habit timeOfDay & stack onto natural transitions. Crisp reasons (<12 words).
+Return strict JSON only.`;
+
+  return runStructuredSmartAI({
+    task: 'daily_plan',
+    system,
+    userPrompt,
+    schema,
+    maxTokens: 850,
+    tier: 'helium',
+    thinkingLevel: 'minimal',
+    cacheable: true,
+    userKey: params.userKey,
+  });
+}
+
+export async function callAutoScheduleAI(params: {
+  todayKey: string;
+  tasks: Array<{
+    id: string;
+    title: string;
+    scheduledDate: string;
+    difficulty: string;
+    minutes: number;
+    pinned: boolean;
+    isHabit: boolean;
+    goalTitle?: string;
+  }>;
+  upcomingDays: Array<{
+    dateKey: string;
+    dayLabel: string;
+    shiftLabel: string;
+    freeMinutes: number;
+    existingTaskCount: number;
+  }>;
+  userKey: string;
+}): Promise<CallSystemAIResult<AutoScheduleAIResponse>> {
+  const taskById = new Map(params.tasks.map((t) => [t.id, t]));
+  const validDates = new Set(params.upcomingDays.map((d) => d.dateKey));
+
+  const schema: SystemAISchema<AutoScheduleAIResponse> = {
+    name: 'auto_schedule',
+    jsonHint: '{"summary":"...","moves":[{"taskId":"...","fromDate":"...","toDate":"...","timeSlotLabel":"...","reason":"..."}]}',
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        summary: { type: 'string' },
+        moves: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              taskId: { type: 'string' },
+              toDate: { type: 'string' },
+              timeSlotLabel: { type: 'string' },
+              reason: { type: 'string' },
+            },
+            required: ['taskId', 'toDate', 'timeSlotLabel', 'reason'],
+          },
+        },
+      },
+      required: ['summary', 'moves'],
+    },
+    validate: (raw) => {
+      if (!raw || typeof raw !== 'object') return null;
+      const obj = raw as Record<string, unknown>;
+      const seen = new Set<string>();
+      const moves: AutoScheduleMove[] = [];
+
+      if (Array.isArray(obj.moves)) {
+        for (const item of obj.moves.slice(0, 20)) {
+          if (!item || typeof item !== 'object') continue;
+          const o = item as Record<string, unknown>;
+          const taskId = String(o.taskId ?? '').trim();
+          const toDate = String(o.toDate ?? '').trim();
+          const orig = taskById.get(taskId);
+          if (!orig || orig.pinned || orig.isHabit || seen.has(taskId)) continue;
+          if (!validDates.has(toDate) || toDate === orig.scheduledDate) continue;
+          seen.add(taskId);
+          moves.push({
+            taskId,
+            fromDate: orig.scheduledDate,
+            toDate,
+            timeSlotLabel:
+              stripEmojis(String(o.timeSlotLabel ?? '')).trim().slice(0, 32) || 'Flexible block',
+            reason:
+              stripEmojis(String(o.reason ?? '')).trim().slice(0, 100) ||
+              'Better fit for shift capacity.',
+          });
+        }
+      }
+
+      const summary =
+        stripEmojis(String(obj.summary ?? '')).trim().slice(0, 160) ||
+        (moves.length > 0
+          ? `Optimized ${moves.length} tasks around your upcoming shift rota.`
+          : 'Your upcoming schedule already fits your shift capacity well.');
+
+      return { summary, moves };
+    },
+  };
+
+  const taskLines =
+    params.tasks
+      .map(
+        (t) =>
+          `${t.id}|${t.scheduledDate}|${t.difficulty}|${t.minutes}m${t.pinned ? '|pinned' : ''}${t.isHabit ? '|habit' : ''}${t.goalTitle ? `|goal:${t.goalTitle}` : ''}|${t.title}`
+      )
+      .join('\n') || 'None';
+
+  const system = `You are a shift-aware weekly calendar auto-scheduler grounded in Spaced Practice (Bjork/Roediger) and Energy Management. Move overdue tasks and heavy quests off 24h call, night, post-call, or overloaded days onto upcoming high-capacity days—spacing study evenly instead of cramming. Never move pinned tasks or habits. Output strict JSON only. No emojis.`;
+  const userPrompt = `Today: ${params.todayKey}.
+
+Upcoming 14d (date|shift|free|tasks):
+${formatCompactUpcomingDays(params.upcomingDays)}
+
+Pending tasks (id|date|rank|mins|flags|title):
+${taskLines}
+
+Rules:
+- Only propose moves that genuinely improve balance (overdue, heavy C/B/A/S on call/post-call/night, or overloaded days).
+- Never move pinned or habit tasks.
+- Space study/goal work evenly across high freeMinutes days. Crisp reasons (<12 words).
+Return strict JSON only.`;
+
+  return runStructuredSmartAI({
+    task: 'auto_schedule',
+    system,
+    userPrompt,
+    schema,
+    maxTokens: 900,
+    tier: 'helium',
+    thinkingLevel: 'minimal',
+    cacheable: true,
+    userKey: params.userKey,
+  });
+}
+
+export async function callCoachInsightsAI(params: {
+  todayKey: string;
+  completionRate14d: number;
+  streak: number;
+  missedCount14d: number;
+  habits: Array<{
+    id: string;
+    title: string;
+    difficulty: string;
+    shiftPolicy: string;
+    timeOfDay?: string;
+    completed7d: number;
+    missed7d: number;
+    paused: boolean;
+  }>;
+  overdueTasks: Array<{
+    id: string;
+    title: string;
+    scheduledDate: string;
+    difficulty: string;
+  }>;
+  upcomingCallDays: string[];
+  userKey: string;
+}): Promise<CallSystemAIResult<CoachInsightsAIResponse>> {
+  const validTaskIds = new Set(params.overdueTasks.map((t) => t.id));
+  const validHabitIds = new Set(params.habits.map((h) => h.id));
+
+  const schema: SystemAISchema<CoachInsightsAIResponse> = {
+    name: 'coach_insights',
+    jsonHint:
+      '{"insights":[{"id":"insight_1","title":"Short title","observation":"Specific 1-sentence data observation","recommendation":"Actionable suggestion naming method (Two-Minute Rule/Habit Stacking/Never Miss Twice/Tiny Habits B=MAP/WOOP)","fixAction":{"type":"update_habit|move_task|shrink_task","label":"One-tap fix label","habitId":"exact habit id","taskId":"exact task id","difficulty":"E|D|C","timeOfDay":"morning|afternoon|evening|anytime","shiftPolicy":"always|skip_call_24h|light_on_post_call","dateKey":"YYYY-MM-DD","title":"optional smaller title"}}]}',
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        insights: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              title: { type: 'string' },
+              observation: { type: 'string' },
+              recommendation: { type: 'string' },
+              fixAction: COPILOT_ACTION_JSON_SCHEMA,
+            },
+            required: ['id', 'title', 'observation', 'recommendation'],
+          },
+        },
+      },
+      required: ['insights'],
+    },
+    validate: (raw) => {
+      if (!raw || typeof raw !== 'object') return null;
+      const obj = raw as Record<string, unknown>;
+      if (!Array.isArray(obj.insights)) return null;
+      const insights: CoachInsightItem[] = [];
+      for (const item of obj.insights.slice(0, 3)) {
+        if (!item || typeof item !== 'object') continue;
+        const o = item as Record<string, unknown>;
+        const title = stripEmojis(String(o.title ?? '')).trim().slice(0, 84);
+        const observation = stripEmojis(String(o.observation ?? '')).trim().slice(0, 220);
+        const recommendation = stripEmojis(String(o.recommendation ?? '')).trim().slice(0, 220);
+        if (!title || !observation || !recommendation) continue;
+        const id =
+          String(o.id ?? '')
+            .replace(/[^a-zA-Z0-9_-]/g, '')
+            .slice(0, 32) || `insight_${insights.length + 1}`;
+        const fixAction = o.fixAction
+          ? sanitizeProposedAction(o.fixAction, params.todayKey, validTaskIds, validHabitIds) ??
+            undefined
+          : undefined;
+        insights.push({ id, title, observation, recommendation, ...(fixAction ? { fixAction } : {}) });
+      }
+      return { insights };
+    },
+  };
+
+  const habitLines =
+    params.habits
+      .map(
+        (h) =>
+          `${h.id}|${h.difficulty}|${h.shiftPolicy}|${h.timeOfDay ?? 'anytime'}|done7d:${h.completed7d}|miss7d:${h.missed7d}${h.paused ? '|paused' : ''}|${h.title}`
+      )
+      .join('\n') || 'None';
+  const overdueLines =
+    params.overdueTasks
+      .map((t) => `${t.id}|${t.scheduledDate}|${t.difficulty}|${t.title}`)
+      .join('\n') || 'None';
+
+  const system = `You are an evidence-based behavioral habit coach.
+${BEHAVIORAL_SCIENCE_PLAYBOOK}
+Inspect the user 14-day history and return 1-3 specific, scientifically grounded adjustments.
+- Name the method in recommendation ("Two-Minute Rule", "Habit Stacking", "Never Miss Twice", "Tiny Habits B=MAP", or "WOOP If-Then Plan").
+- Attach a one-tap fixAction using exact habitId/taskId values whenever possible (update_habit to shrink difficulty to E/D, anchor timeOfDay, or set shiftPolicy; or move_task/shrink_task on overdue items).
+- Keep observation & recommendation crisp (<180 chars each, complete sentences). No emojis. Strict JSON only.`;
+  const userPrompt = `Today: ${params.todayKey} | 14d rate: ${params.completionRate14d}% | Streak: ${params.streak}d | Missed14d: ${params.missedCount14d}
+Call/night dates: ${params.upcomingCallDays.join(', ') || 'None'}
+
+Habits (id|rank|policy|time|done7d|miss7d|title):
+${habitLines}
+
+Overdue tasks (id|date|rank|title):
+${overdueLines}
+
+Return 1-3 concrete, data-backed coaching suggestions with executable fixAction using exact IDs above. Strict JSON only.`;
+
+  return runStructuredSmartAI({
+    task: 'coach_insights',
+    system,
+    userPrompt,
+    schema,
+    maxTokens: 900,
+    tier: 'helium',
+    thinkingLevel: 'minimal',
+    cacheable: true,
+    userKey: params.userKey,
+  });
+}
+
+export async function transcribeVoiceWithGemini(params: {
+  audioBase64: string;
+  mimeType: string;
+  userKey: string;
+}): Promise<{ transcript: string; model: string }> {
+  const audioClient = getAudioGeminiClient();
+  if (!audioClient) {
+    throw new SystemAIError(
+      '[SYSTEM] Voice transcription requires GEMINI_API_KEY configured on the server.',
+      503
+    );
+  }
+  const userQuota = getOrResetUserQuota(params.userKey);
+  if (userQuota.count >= DAILY_AI_LIMIT) {
+    throw new SystemAIError('[SYSTEM] Daily AI quota reached.', 429, { quotaExceeded: true });
+  }
+
+  const cleanMime = params.mimeType.split(';')[0].trim().toLowerCase();
+  const allowedMimes = new Set([
+    'audio/webm',
+    'audio/mp4',
+    'audio/mpeg',
+    'audio/mp3',
+    'audio/wav',
+    'audio/ogg',
+    'audio/aac',
+    'audio/m4a',
+  ]);
+  const safeMime = allowedMimes.has(cleanMime) ? cleanMime : 'audio/webm';
+
+  try {
+    const interaction = await audioClient.interactions.create({
+      model: 'gemini-3.5-transcribe',
+      input: [
+        {
+          type: 'audio',
+          data: params.audioBase64,
+          mime_type: safeMime,
+        },
+        {
+          type: 'text',
+          text: 'Transcribe the spoken words accurately into clean plain text. Return only the transcript with no commentary.',
+        },
+      ],
+      store: false,
+    });
+    const transcript = (interaction.output_text ?? '').trim().slice(0, 600);
+    if (!transcript) {
+      throw new SystemAIError('Could not hear speech clearly. Try speaking closer to the mic.', 422);
+    }
+    userQuota.count += 1;
+    userQuota.lastCallAt = Date.now();
+    return { transcript, model: 'gemini-3.5-transcribe' };
+  } catch (err) {
+    if (err instanceof SystemAIError) throw err;
+    throw formatActionableGeminiError(err);
+  }
+}

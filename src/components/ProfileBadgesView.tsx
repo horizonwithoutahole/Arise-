@@ -120,6 +120,8 @@ interface ProfileBadgesViewProps {
   onChangeAccentPalette?: (palette: AccentPalette) => void;
   sidebarAutoCollapse?: boolean;
   onToggleSidebarAutoCollapse?: () => void;
+  simpleDayView?: boolean;
+  onToggleSimpleDayView?: () => void;
 }
 
 type ProfileCategory = 'profile' | 'progression' | 'settings';
@@ -152,12 +154,14 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
   aiQuota,
   controlledCategory,
   hideCategorySwitcher = false,
-  mobileNavStyle = 'floating-orb',
+  mobileNavStyle = 'bottom-bar',
   onChangeMobileNavStyle,
   accentPalette = 'shadow-cyan',
   onChangeAccentPalette,
   sidebarAutoCollapse = false,
   onToggleSidebarAutoCollapse,
+  simpleDayView = false,
+  onToggleSimpleDayView,
 }) => {
   const [internalCategory, setInternalCategory] = useState<ProfileCategory>('profile');
   const activeCategory = controlledCategory ?? internalCategory;
@@ -1241,6 +1245,37 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
                 <span
                   className={`block h-4.5 w-4.5 rounded-full bg-white transition-transform ${
                     sidebarAutoCollapse ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </section>
+          )}
+
+          {/* Today View Complexity Toggle (Simple Focus vs Full RPG Dashboard) */}
+          {onToggleSimpleDayView && (
+            <section className="flex border-t border-slate-800/75 pt-6 items-center justify-between gap-4">
+              <div>
+                <h3 className="font-display text-base font-semibold text-slate-100">
+                  Simple Focus Mode on Today
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Hide Weekly Boss, Attributes, and RPG charts on Today until you want them.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={simpleDayView}
+                onClick={onToggleSimpleDayView}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border p-0.5 transition-colors cursor-pointer ${
+                  simpleDayView
+                    ? 'bg-sky-500/80 border-sky-400/50'
+                    : 'bg-slate-800/90 border-slate-700'
+                }`}
+              >
+                <span
+                  className={`block h-4.5 w-4.5 rounded-full bg-white transition-transform ${
+                    simpleDayView ? 'translate-x-5' : 'translate-x-0'
                   }`}
                 />
               </button>

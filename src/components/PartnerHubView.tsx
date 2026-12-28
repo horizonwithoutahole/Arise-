@@ -43,6 +43,8 @@ import {
 import { cn } from '../lib/cn';
 import { TactileButton } from './MotionPrimitives';
 import { CommandTab } from './CommandNavigation';
+import { ShiftRotaState } from '../lib/shiftRotaEngine';
+import { findPartnerFreeWindows } from '../lib/partnerFreeWindows';
 
 import { EmailAuthInlineForm } from './EmailAuthInlineForm';
 
@@ -76,6 +78,8 @@ interface PartnerHubViewProps {
   onSendLivePenaltyTask: (taskText: string) => Promise<void>;
   onClearLivePenaltyTask: () => Promise<void>;
   onNavigateTab: (tab: CommandTab) => void;
+  myRota?: ShiftRotaState;
+  partnerRota?: ShiftRotaState | null;
 }
 
 const DIFFICULTIES: TaskDifficulty[] = ['E', 'D', 'C', 'B', 'A', 'S'];
@@ -122,6 +126,8 @@ export const PartnerHubView: React.FC<PartnerHubViewProps> = ({
   onSendLivePenaltyTask,
   onClearLivePenaltyTask,
   onNavigateTab,
+  myRota,
+  partnerRota,
 }) => {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [authBusy, setAuthBusy] = useState<'local' | 'google' | 'link_google' | null>(null);
@@ -195,6 +201,17 @@ export const PartnerHubView: React.FC<PartnerHubViewProps> = ({
     }
     return { quests, goals, habits };
   }, [sharedItems]);
+
+  const sharedFreeWindows = useMemo(() => {
+    if (!myRota || !partnerRota) return [];
+    return findPartnerFreeWindows({
+      todayKey: getLocalDateKey(),
+      myRota,
+      partnerRota,
+      horizonDays: 14,
+      limit: 3,
+    });
+  }, [myRota, partnerRota]);
 
   const handleCopyCode = async () => {
     if (!activeInvite?.code) return;
@@ -815,35 +832,32 @@ export const PartnerHubView: React.FC<PartnerHubViewProps> = ({
         </div>
 
         {/* Seamless Cross-Tab Quick Links */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 border-t border-slate-800/75">
+        <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-800/75">
           {[
             {
+              key: 'calendar',
               tab: 'calendar' as CommandTab,
               label: 'Shared Rota',
               meta: 'Both shifts',
               Icon: CalendarDays,
             },
             {
-              tab: 'quests' as CommandTab,
+              key: 'today',
+              tab: 'today' as CommandTab,
               label: 'Shared Quests',
-              meta: `${sharedCounts.quests} active`,
+              meta: `${sharedCounts.quests + sharedCounts.habits} active`,
               Icon: ListChecks,
             },
             {
+              key: 'goals',
               tab: 'goals' as CommandTab,
               label: 'Shared Goals',
               meta: `${sharedCounts.goals} active`,
               Icon: Target,
             },
-            {
-              tab: 'habits' as CommandTab,
-              label: 'Shared Habits',
-              meta: `${sharedCounts.habits} active`,
-              Icon: Repeat,
-            },
-          ].map(({ tab, label, meta, Icon }) => (
+          ].map(({ key, tab, label, meta, Icon }) => (
             <button
-              key={tab}
+              key={key}
               type="button"
               onClick={() => onNavigateTab(tab)}
               className="min-h-[54px] px-3 py-2 rounded-xl border border-slate-800/80 bg-[#0b1222]/85 hover:border-violet-400/40 hover:bg-violet-500/8 text-left transition-colors cursor-pointer flex items-center gap-2.5"
@@ -857,6 +871,63 @@ export const PartnerHubView: React.FC<PartnerHubViewProps> = ({
           ))}
         </div>
       </section>
+
+      {/* Shared Free Windows (Partner Rota Overlap Suggestions) */}
+      {sharedFreeWindows.length > 0 && (
+        <section className="rounded-2xl border border-slate-800/85 bg-[#080e1c]/90 p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-100">
+                Best Shared Free Windows
+              </h3>
+              <p className="text-xs text-slate-400">
+                Next overlapping gaps between your rota and {partnerMember?.displayName || 'your partner'}&apos;s shifts.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('calendar')}
+              className="text-xs text-sky-300 hover:text-sky-200 whitespace-nowrap cursor-pointer"
+            >
+              View Calendar
+            </button>
+          </div>
+
+          <div className="divide-y divide-slate-800/75 rounded-xl border border-slate-800/80 bg-slate-950/60">
+            {sharedFreeWindows.map((win) => (
+              <div
+                key={win.dateKey}
+                className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-100">
+                    <span>{win.dayLabel}</span>
+                    <span className="font-mono tabular-nums text-sky-300">{win.windowLabel}</span>
+                    {win.bothConfirmedOff && (
+                      <span className="text-[11px] font-mono text-emerald-300">· Both Off</span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-400 font-mono tabular-nums mt-0.5">
+                    You: {win.myShiftLabel} · Partner: {win.partnerShiftLabel} · {Math.round(win.overlapMinutes / 60 * 10) / 10}h overlap
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAssignDate(win.dateKey);
+                    if (!assignTitle.trim()) {
+                      setAssignTitle(`Shared session (${win.dayLabel})`);
+                    }
+                  }}
+                  className="min-h-[36px] px-3 rounded-lg border border-sky-400/35 bg-sky-500/12 hover:bg-sky-500/20 text-xs font-semibold text-sky-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Use Date
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Assign a Quest to Partner */}

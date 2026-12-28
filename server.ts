@@ -6,11 +6,18 @@ import { fileURLToPath } from 'url';
 import {
   BREAKDOWN_SCHEMA,
   BRIEFING_SCHEMA,
+  callAutoScheduleAI,
+  callCoachInsightsAI,
+  callCoPilotAI,
+  callDailyPlanAI,
+  callLightenDayAI,
+  callSmartCaptureAI,
   callSystemAI,
   CLARIFY_SCHEMA,
   compactSystemContext,
   type CompactSystemContext,
   computeEodDifficultyChange,
+  transcribeVoiceWithGemini,
   EVALUATION_SCHEMA,
   getAIStatusForUser,
   getMaxTokensForTask,
@@ -68,6 +75,24 @@ async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;
 
   app.set('trust proxy', 1);
+
+  // Voice transcription route gets a scoped 6MB body limit while all other routes stay strict at 256KB
+  app.post('/api/ai/transcribe', express.json({ limit: '6mb' }), async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { audioBase64?: unknown; mimeType?: unknown };
+      const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
+      const mimeType = typeof body.mimeType === 'string' ? body.mimeType.trim() : 'audio/webm';
+      if (!audioBase64 || audioBase64.length < 100 || audioBase64.length > 7_500_000) {
+        return res.status(400).json({ error: 'Audio clip is empty or too large (max ~30s).' });
+      }
+      const userKey = resolveUserKey(req);
+      const result = await transcribeVoiceWithGemini({ audioBase64, mimeType, userKey });
+      return res.json(result);
+    } catch (error) {
+      return handleAIErrorResponse(res, error);
+    }
+  });
+
   app.use(express.json({ limit: '256kb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -572,6 +597,444 @@ async function startServer() {
         dailyLookupLimit: statusSnap.dailyLookupLimit,
         regeneratesRemaining: result.regeneratesRemaining ?? 1,
       });
+    } catch (error) {
+      return handleAIErrorResponse(res, error);
+    }
+  });
+
+  app.post('/api/ai/capture', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        text?: unknown;
+        todayKey?: unknown;
+        goals?: unknown;
+        hasPartner?: unknown;
+        partnerName?: unknown;
+      };
+      const text = typeof body.text === 'string' ? body.text.trim() : '';
+      if (!text || text.length > 500) {
+        return res
+          .status(400)
+          .json({ error: '[SYSTEM] Enter a command between 1 and 500 characters.' });
+      }
+      const todayKey =
+        typeof body.todayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.todayKey)
+          ? body.todayKey
+          : new Date().toISOString().slice(0, 10);
+      const goals = Array.isArray(body.goals)
+        ? body.goals
+            .filter((g): g is string => typeof g === 'string' && g.trim().length > 0)
+            .map((g) => g.trim().slice(0, 80))
+            .slice(0, 10)
+        : [];
+      const hasPartner = Boolean(body.hasPartner);
+      const partnerName =
+        typeof body.partnerName === 'string' ? body.partnerName.trim().slice(0, 40) : undefined;
+      const userKey = resolveUserKey(req);
+
+      const result = await callSmartCaptureAI({
+        text,
+        todayKey,
+        goals,
+        hasPartner,
+        partnerName,
+        userKey,
+      });
+      return res.json(result);
+    } catch (error) {
+      return handleAIErrorResponse(res, error);
+    }
+  });
+
+  app.post('/api/ai/lighten-day', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        todayKey?: unknown;
+        energyLevel?: unknown;
+        todayShiftLabel?: unknown;
+        pendingTasks?: unknown;
+        upcomingDays?: unknown;
+      };
+      const todayKey =
+        typeof body.todayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.todayKey)
+          ? body.todayKey
+          : new Date().toISOString().slice(0, 10);
+      const energyLevel =
+        body.energyLevel === 'post_call' ||
+        body.energyLevel === 'exhausted' ||
+        body.energyLevel === 'packed'
+          ? body.energyLevel
+          : 'exhausted';
+      const todayShiftLabel =
+        typeof body.todayShiftLabel === 'string' && body.todayShiftLabel.trim()
+          ? body.todayShiftLabel.trim().slice(0, 60)
+          : 'Regular Day';
+
+      const pendingTasks = Array.isArray(body.pendingTasks)
+        ? body.pendingTasks
+            .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
+            .slice(0, 20)
+            .map((t) => ({
+              id: String(t.id ?? '').trim().slice(0, 64),
+              title: String(t.title ?? '').trim().slice(0, 100),
+              difficulty: String(t.difficulty ?? 'D').slice(0, 2),
+              category: String(t.category ?? 'Other').slice(0, 24),
+              isGoalTask: Boolean(t.isGoalTask),
+              isHabit: Boolean(t.isHabit),
+            }))
+            .filter((t) => t.id && t.title)
+        : [];
+
+      if (pendingTasks.length === 0) {
+        return res.status(400).json({ error: '[SYSTEM] No pending quests to rebalance today.' });
+      }
+
+      const upcomingDays = Array.isArray(body.upcomingDays)
+        ? body.upcomingDays
+            .filter((d): d is Record<string, unknown> => Boolean(d && typeof d === 'object'))
+            .slice(0, 10)
+            .map((d) => ({
+              dateKey: String(d.dateKey ?? '').trim().slice(0, 10),
+              dayLabel: String(d.dayLabel ?? '').trim().slice(0, 24),
+              shiftLabel: String(d.shiftLabel ?? 'Regular').trim().slice(0, 32),
+              freeMinutes: Math.max(0, Math.min(720, Math.round(Number(d.freeMinutes ?? 120)))),
+              existingTaskCount: Math.max(0, Math.min(50, Math.round(Number(d.existingTaskCount ?? 0)))),
+            }))
+            .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.dateKey))
+        : [];
+
+      const userKey = resolveUserKey(req);
+      const result = await callLightenDayAI({
+        todayKey,
+        energyLevel,
+        todayShiftLabel,
+        pendingTasks,
+        upcomingDays,
+        userKey,
+      });
+      return res.json(result);
+    } catch (error) {
+      return handleAIErrorResponse(res, error);
+    }
+  });
+
+  app.post('/api/ai/copilot', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const message = typeof body.message === 'string' ? body.message.trim() : '';
+      if (!message || message.length > 600) {
+        return res.status(400).json({ error: 'Enter a message between 1 and 600 characters.' });
+      }
+      const todayKey =
+        typeof body.todayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.todayKey)
+          ? body.todayKey
+          : new Date().toISOString().slice(0, 10);
+      const activeTab = typeof body.activeTab === 'string' ? body.activeTab.slice(0, 24) : 'today';
+      const todayShiftLabel =
+        typeof body.todayShiftLabel === 'string' && body.todayShiftLabel.trim()
+          ? body.todayShiftLabel.trim().slice(0, 60)
+          : 'Regular Day';
+      const todayFreeMinutes = Math.max(
+        0,
+        Math.min(960, Math.round(Number(body.todayFreeMinutes ?? 120)))
+      );
+      const history = Array.isArray(body.history)
+        ? body.history
+            .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
+            .slice(-6)
+            .map((m) => ({
+              role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
+              text: String(m.text ?? '').trim().slice(0, 260),
+            }))
+            .filter((m) => m.text.length > 0)
+        : [];
+      const tasks = Array.isArray(body.tasks)
+        ? body.tasks
+            .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
+            .slice(0, 35)
+            .map((t) => ({
+              id: String(t.id ?? '').trim().slice(0, 80),
+              title: String(t.title ?? '').trim().slice(0, 100),
+              scheduledDate: String(t.scheduledDate ?? todayKey).trim().slice(0, 10),
+              difficulty: String(t.difficulty ?? 'D').slice(0, 2),
+              minutes: Math.max(5, Math.min(240, Math.round(Number(t.minutes ?? 25)))),
+              completed: Boolean(t.completed),
+              isHabit: Boolean(t.isHabit),
+              ...(typeof t.goalTitle === 'string' && t.goalTitle.trim()
+                ? { goalTitle: t.goalTitle.trim().slice(0, 60) }
+                : {}),
+              ...(typeof t.timeSlotLabel === 'string' && t.timeSlotLabel.trim()
+                ? { timeSlotLabel: t.timeSlotLabel.trim().slice(0, 32) }
+                : {}),
+            }))
+            .filter((t) => t.id && t.title)
+        : [];
+      const habits = Array.isArray(body.habits)
+        ? body.habits
+            .filter((h): h is Record<string, unknown> => Boolean(h && typeof h === 'object'))
+            .slice(0, 20)
+            .map((h) => ({
+              id: String(h.id ?? '').trim().slice(0, 80),
+              title: String(h.title ?? '').trim().slice(0, 80),
+              difficulty: String(h.difficulty ?? 'E').slice(0, 2),
+              scheduleLabel: String(h.scheduleLabel ?? 'Daily').slice(0, 32),
+              shiftPolicy: String(h.shiftPolicy ?? 'always').slice(0, 24),
+              timeOfDay: String(h.timeOfDay ?? 'anytime').slice(0, 16),
+              paused: Boolean(h.paused),
+              completed7d: Math.max(0, Math.min(7, Math.round(Number(h.completed7d ?? 0)))),
+            }))
+            .filter((h) => h.id && h.title)
+        : [];
+      const goals = Array.isArray(body.goals)
+        ? body.goals
+            .filter((g): g is Record<string, unknown> => Boolean(g && typeof g === 'object'))
+            .slice(0, 12)
+            .map((g) => ({
+              id: String(g.id ?? '').trim().slice(0, 80),
+              title: String(g.title ?? '').trim().slice(0, 80),
+              category: String(g.category ?? 'Skill').slice(0, 20),
+              progressPct: Math.max(0, Math.min(100, Math.round(Number(g.progressPct ?? 0)))),
+              paused: Boolean(g.paused),
+            }))
+            .filter((g) => g.id && g.title)
+        : [];
+      const upcomingDays = Array.isArray(body.upcomingDays)
+        ? body.upcomingDays
+            .filter((d): d is Record<string, unknown> => Boolean(d && typeof d === 'object'))
+            .slice(0, 14)
+            .map((d) => ({
+              dateKey: String(d.dateKey ?? '').trim().slice(0, 10),
+              dayLabel: String(d.dayLabel ?? '').trim().slice(0, 24),
+              shiftLabel: String(d.shiftLabel ?? 'Regular').trim().slice(0, 32),
+              freeMinutes: Math.max(0, Math.min(960, Math.round(Number(d.freeMinutes ?? 120)))),
+              existingTaskCount: Math.max(
+                0,
+                Math.min(50, Math.round(Number(d.existingTaskCount ?? 0)))
+              ),
+            }))
+            .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.dateKey))
+        : [];
+
+      const userKey = resolveUserKey(req);
+      const result = await callCoPilotAI({
+        message,
+        history,
+        activeTab,
+        todayKey,
+        todayShiftLabel,
+        todayFreeMinutes,
+        tasks,
+        habits,
+        goals,
+        upcomingDays,
+        hasPartner: Boolean(body.hasPartner),
+        partnerName:
+          typeof body.partnerName === 'string' ? body.partnerName.trim().slice(0, 40) : undefined,
+        userKey,
+      });
+      return res.json(result);
+    } catch (error) {
+      return handleAIErrorResponse(res, error);
+    }
+  });
+
+  app.post('/api/ai/daily-plan', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const todayKey =
+        typeof body.todayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.todayKey)
+          ? body.todayKey
+          : new Date().toISOString().slice(0, 10);
+      const todayShiftLabel =
+        typeof body.todayShiftLabel === 'string' && body.todayShiftLabel.trim()
+          ? body.todayShiftLabel.trim().slice(0, 60)
+          : 'Regular Day';
+      const todayFreeMinutes = Math.max(
+        0,
+        Math.min(960, Math.round(Number(body.todayFreeMinutes ?? 120)))
+      );
+      const sleepStart =
+        typeof body.sleepStart === 'string' && /^\d{2}:\d{2}$/.test(body.sleepStart)
+          ? body.sleepStart
+          : '23:00';
+      const sleepEnd =
+        typeof body.sleepEnd === 'string' && /^\d{2}:\d{2}$/.test(body.sleepEnd)
+          ? body.sleepEnd
+          : '07:00';
+      const pendingTasks = Array.isArray(body.pendingTasks)
+        ? body.pendingTasks
+            .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
+            .slice(0, 20)
+            .map((t) => ({
+              id: String(t.id ?? '').trim().slice(0, 80),
+              title: String(t.title ?? '').trim().slice(0, 100),
+              difficulty: String(t.difficulty ?? 'D').slice(0, 2),
+              minutes: Math.max(5, Math.min(240, Math.round(Number(t.minutes ?? 25)))),
+              isHabit: Boolean(t.isHabit),
+              ...(typeof t.timeOfDay === 'string' ? { timeOfDay: t.timeOfDay.slice(0, 16) } : {}),
+              ...(typeof t.goalTitle === 'string' && t.goalTitle.trim()
+                ? { goalTitle: t.goalTitle.trim().slice(0, 60) }
+                : {}),
+            }))
+            .filter((t) => t.id && t.title)
+        : [];
+      if (pendingTasks.length === 0) {
+        return res.status(400).json({ error: 'No pending quests today to build a schedule.' });
+      }
+      const upcomingDays = Array.isArray(body.upcomingDays)
+        ? body.upcomingDays
+            .filter((d): d is Record<string, unknown> => Boolean(d && typeof d === 'object'))
+            .slice(0, 7)
+            .map((d) => ({
+              dateKey: String(d.dateKey ?? '').trim().slice(0, 10),
+              dayLabel: String(d.dayLabel ?? '').trim().slice(0, 24),
+              shiftLabel: String(d.shiftLabel ?? 'Regular').trim().slice(0, 32),
+              freeMinutes: Math.max(0, Math.min(960, Math.round(Number(d.freeMinutes ?? 120)))),
+              existingTaskCount: Math.max(
+                0,
+                Math.min(50, Math.round(Number(d.existingTaskCount ?? 0)))
+              ),
+            }))
+            .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.dateKey))
+        : [];
+
+      const userKey = resolveUserKey(req);
+      const result = await callDailyPlanAI({
+        todayKey,
+        todayShiftLabel,
+        todayFreeMinutes,
+        sleepStart,
+        sleepEnd,
+        pendingTasks,
+        upcomingDays,
+        userKey,
+      });
+      return res.json(result);
+    } catch (error) {
+      return handleAIErrorResponse(res, error);
+    }
+  });
+
+  app.post('/api/ai/auto-schedule', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const todayKey =
+        typeof body.todayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.todayKey)
+          ? body.todayKey
+          : new Date().toISOString().slice(0, 10);
+      const tasks = Array.isArray(body.tasks)
+        ? body.tasks
+            .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
+            .slice(0, 40)
+            .map((t) => ({
+              id: String(t.id ?? '').trim().slice(0, 80),
+              title: String(t.title ?? '').trim().slice(0, 100),
+              scheduledDate: String(t.scheduledDate ?? todayKey).trim().slice(0, 10),
+              difficulty: String(t.difficulty ?? 'D').slice(0, 2),
+              minutes: Math.max(5, Math.min(240, Math.round(Number(t.minutes ?? 25)))),
+              pinned: Boolean(t.pinned),
+              isHabit: Boolean(t.isHabit),
+              ...(typeof t.goalTitle === 'string' && t.goalTitle.trim()
+                ? { goalTitle: t.goalTitle.trim().slice(0, 60) }
+                : {}),
+            }))
+            .filter((t) => t.id && t.title)
+        : [];
+      if (tasks.length === 0) {
+        return res.status(400).json({ error: 'No pending quests found to auto-schedule.' });
+      }
+      const upcomingDays = Array.isArray(body.upcomingDays)
+        ? body.upcomingDays
+            .filter((d): d is Record<string, unknown> => Boolean(d && typeof d === 'object'))
+            .slice(0, 14)
+            .map((d) => ({
+              dateKey: String(d.dateKey ?? '').trim().slice(0, 10),
+              dayLabel: String(d.dayLabel ?? '').trim().slice(0, 24),
+              shiftLabel: String(d.shiftLabel ?? 'Regular').trim().slice(0, 32),
+              freeMinutes: Math.max(0, Math.min(960, Math.round(Number(d.freeMinutes ?? 120)))),
+              existingTaskCount: Math.max(
+                0,
+                Math.min(50, Math.round(Number(d.existingTaskCount ?? 0)))
+              ),
+            }))
+            .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.dateKey))
+        : [];
+
+      const userKey = resolveUserKey(req);
+      const result = await callAutoScheduleAI({
+        todayKey,
+        tasks,
+        upcomingDays,
+        userKey,
+      });
+      return res.json(result);
+    } catch (error) {
+      return handleAIErrorResponse(res, error);
+    }
+  });
+
+  app.post('/api/ai/coach-insights', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const todayKey =
+        typeof body.todayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.todayKey)
+          ? body.todayKey
+          : new Date().toISOString().slice(0, 10);
+      const completionRate14d = Math.max(
+        0,
+        Math.min(100, Math.round(Number(body.completionRate14d ?? 0)))
+      );
+      const streak = Math.max(0, Math.min(10000, Math.round(Number(body.streak ?? 0))));
+      const missedCount14d = Math.max(
+        0,
+        Math.min(500, Math.round(Number(body.missedCount14d ?? 0)))
+      );
+      const habits = Array.isArray(body.habits)
+        ? body.habits
+            .filter((h): h is Record<string, unknown> => Boolean(h && typeof h === 'object'))
+            .slice(0, 20)
+            .map((h) => ({
+              id: String(h.id ?? '').trim().slice(0, 80),
+              title: String(h.title ?? '').trim().slice(0, 80),
+              difficulty: String(h.difficulty ?? 'E').slice(0, 2),
+              shiftPolicy: String(h.shiftPolicy ?? 'always').slice(0, 24),
+              timeOfDay: String(h.timeOfDay ?? 'anytime').slice(0, 16),
+              completed7d: Math.max(0, Math.min(7, Math.round(Number(h.completed7d ?? 0)))),
+              missed7d: Math.max(0, Math.min(7, Math.round(Number(h.missed7d ?? 0)))),
+              paused: Boolean(h.paused),
+            }))
+            .filter((h) => h.id && h.title)
+        : [];
+      const overdueTasks = Array.isArray(body.overdueTasks)
+        ? body.overdueTasks
+            .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
+            .slice(0, 15)
+            .map((t) => ({
+              id: String(t.id ?? '').trim().slice(0, 80),
+              title: String(t.title ?? '').trim().slice(0, 100),
+              scheduledDate: String(t.scheduledDate ?? todayKey).trim().slice(0, 10),
+              difficulty: String(t.difficulty ?? 'D').slice(0, 2),
+            }))
+            .filter((t) => t.id && t.title)
+        : [];
+      const upcomingCallDays = Array.isArray(body.upcomingCallDays)
+        ? body.upcomingCallDays
+            .filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))
+            .slice(0, 10)
+        : [];
+
+      const userKey = resolveUserKey(req);
+      const result = await callCoachInsightsAI({
+        todayKey,
+        completionRate14d,
+        streak,
+        missedCount14d,
+        habits,
+        overdueTasks,
+        upcomingCallDays,
+        userKey,
+      });
+      return res.json(result);
     } catch (error) {
       return handleAIErrorResponse(res, error);
     }

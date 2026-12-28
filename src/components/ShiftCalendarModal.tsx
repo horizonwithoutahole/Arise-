@@ -11,6 +11,7 @@ import {
   Save,
   SlidersHorizontal,
   Undo2,
+  Wand2,
   X,
 } from 'lucide-react';
 import { AvatarId, DailyTask, getAvatarOption } from '../lib/systemEngine';
@@ -66,6 +67,7 @@ interface ShiftCalendarModalProps {
   embedded?: boolean;
   desktopTopRightClearance?: 'none' | 'ring' | 'timer';
   onOpenDayQuests?: (dateKey: string) => void;
+  onOpenAutoSchedule?: () => void;
   onSaveRota: (
     nextRota: ShiftRotaState,
     changedMonthKeys: string[],
@@ -184,6 +186,7 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
   embedded = false,
   desktopTopRightClearance = 'none',
   onOpenDayQuests,
+  onOpenAutoSchedule,
   onSaveRota,
 }) => {
   const initialFocus = initialFocusDateKey || todayKey;
@@ -828,6 +831,18 @@ export const ShiftCalendarModal: React.FC<ShiftCalendarModalProps> = ({
                 );
               })}
             </div>
+          )}
+
+          {!isPartnerOnlyView && mode !== 'manage' && onOpenAutoSchedule && (
+            <TactileButton
+              onClick={onOpenAutoSchedule}
+              title="AI Auto-Schedule next 14 days around your shifts"
+              className="h-9 px-2.5 sm:px-3 rounded-xl border border-violet-400/40 bg-violet-500/14 hover:bg-violet-500/22 text-violet-100 text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Wand2 className="w-3.5 h-3.5 text-violet-300" />
+              <span className="hidden sm:inline">AI Schedule</span>
+              <span className="sm:hidden">AI</span>
+            </TactileButton>
           )}
 
           {!isPartnerOnlyView && (

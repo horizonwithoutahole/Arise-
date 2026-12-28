@@ -578,3 +578,501 @@ export async function callClientGoalBreakdown(params: {
 
   return payload;
 }
+
+export interface SmartCaptureQuestDraft {
+  title: string;
+  dateKey: string;
+  difficulty: 'E' | 'D' | 'C' | 'B' | 'A';
+  minutes: number;
+  category: 'Study' | 'Work' | 'Fitness' | 'Health' | 'Skill' | 'Habit' | 'Other';
+  goalTitle?: string;
+}
+
+export interface SmartCaptureHabitDraft {
+  title: string;
+  difficulty: 'E' | 'D' | 'C' | 'B' | 'A';
+  cadence: 'daily' | 'weekdays' | 'weekends';
+  category: 'Study' | 'Work' | 'Fitness' | 'Health' | 'Skill' | 'Habit' | 'Other';
+}
+
+export interface SmartCaptureShiftDraft {
+  dateKey: string;
+  shiftType: 'normal_work' | 'call_24h' | 'night' | 'post_call' | 'day_off';
+  label: string;
+}
+
+export interface SmartCaptureGoalDraft {
+  title: string;
+  category: 'Study' | 'Work' | 'Fitness' | 'Health' | 'Skill' | 'Other';
+  targetDays: number;
+  dailyMinutes: number;
+}
+
+export interface SmartCapturePartnerTaskDraft {
+  title: string;
+  dateKey: string;
+  minutes: number;
+  difficulty: 'E' | 'D' | 'C' | 'B';
+}
+
+export interface SmartCapturePayload {
+  summary: string;
+  quests: SmartCaptureQuestDraft[];
+  habits: SmartCaptureHabitDraft[];
+  shifts: SmartCaptureShiftDraft[];
+  goals: SmartCaptureGoalDraft[];
+  partnerTasks: SmartCapturePartnerTaskDraft[];
+}
+
+export interface LightenDayDeferral {
+  taskId: string;
+  newDateKey: string;
+  reason: string;
+}
+
+export interface LightenDayShrink {
+  taskId: string;
+  newTitle: string;
+  newDifficulty: 'E' | 'D' | 'C';
+  reason: string;
+}
+
+export interface LightenDayPayload {
+  headline: string;
+  keepIds: string[];
+  deferrals: LightenDayDeferral[];
+  shrinks: LightenDayShrink[];
+}
+
+export async function requestSmartCapture(params: {
+  text: string;
+  todayKey: string;
+  goals: string[];
+  hasPartner: boolean;
+  partnerName?: string;
+  uid?: string | null;
+}): Promise<SystemAIResponseEnvelope<SmartCapturePayload>> {
+  const res = await fetch('/api/ai/capture', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-arise-client-id': getAIClientId(params.uid),
+    },
+    body: JSON.stringify({
+      text: params.text,
+      todayKey: params.todayKey,
+      goals: params.goals,
+      hasPartner: params.hasPartner,
+      partnerName: params.partnerName,
+    }),
+  });
+  const payload = (await res.json()) as SystemAIResponseEnvelope<SmartCapturePayload> & {
+    error?: string;
+  };
+  if (!res.ok || !payload.data) {
+    throw new Error(payload.error || '[SYSTEM] Unable to parse that command right now.');
+  }
+  saveLastAIProvider({
+    provider: payload.provider,
+    model: payload.model,
+    answeredAt: new Date().toISOString(),
+  });
+  return payload;
+}
+
+export async function requestLightenDay(params: {
+  todayKey: string;
+  energyLevel: 'post_call' | 'exhausted' | 'packed';
+  todayShiftLabel: string;
+  pendingTasks: Array<{
+    id: string;
+    title: string;
+    difficulty: string;
+    category: string;
+    isGoalTask: boolean;
+    isHabit: boolean;
+  }>;
+  upcomingDays: Array<{
+    dateKey: string;
+    dayLabel: string;
+    shiftLabel: string;
+    freeMinutes: number;
+    existingTaskCount: number;
+  }>;
+  uid?: string | null;
+}): Promise<SystemAIResponseEnvelope<LightenDayPayload>> {
+  const res = await fetch('/api/ai/lighten-day', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-arise-client-id': getAIClientId(params.uid),
+    },
+    body: JSON.stringify({
+      todayKey: params.todayKey,
+      energyLevel: params.energyLevel,
+      todayShiftLabel: params.todayShiftLabel,
+      pendingTasks: params.pendingTasks,
+      upcomingDays: params.upcomingDays,
+    }),
+  });
+  const payload = (await res.json()) as SystemAIResponseEnvelope<LightenDayPayload> & {
+    error?: string;
+  };
+  if (!res.ok || !payload.data) {
+    throw new Error(payload.error || '[SYSTEM] Unable to rebalance today right now.');
+  }
+  saveLastAIProvider({
+    provider: payload.provider,
+    model: payload.model,
+    answeredAt: new Date().toISOString(),
+  });
+  return payload;
+}
+
+// ============================================================================
+// Deep AI Co-Pilot, Daily Plan, Calendar Auto-Scheduler, Coach & Voice Client
+// ============================================================================
+
+export type CoPilotActionType =
+  | 'create_task'
+  | 'move_task'
+  | 'shrink_task'
+  | 'split_task'
+  | 'delete_task'
+  | 'create_habit'
+  | 'update_habit'
+  | 'paint_shift'
+  | 'create_goal'
+  | 'create_partner_task';
+
+export interface CoPilotProposedAction {
+  type: CoPilotActionType;
+  label: string;
+  reason?: string;
+  taskId?: string;
+  habitId?: string;
+  title?: string;
+  dateKey?: string;
+  difficulty?: 'E' | 'D' | 'C' | 'B' | 'A';
+  minutes?: number;
+  category?: 'Study' | 'Fitness' | 'Work' | 'Health' | 'Personal' | 'Other';
+  goalTitle?: string;
+  cadence?: 'daily' | 'weekdays' | 'weekends';
+  shiftPolicy?: 'always' | 'skip_call_24h' | 'light_on_post_call';
+  timeOfDay?: 'morning' | 'afternoon' | 'evening' | 'anytime';
+  paused?: boolean;
+  shiftType?: 'normal_work' | 'call_24h' | 'night' | 'post_call' | 'day_off';
+  targetDays?: number;
+  timeSlotLabel?: string;
+  splitParts?: Array<{ title: string; dateKey: string; difficulty: 'E' | 'D' | 'C' }>;
+}
+
+export interface CoPilotPayload {
+  reply: string;
+  actions: CoPilotProposedAction[];
+  followUpSuggestions: string[];
+}
+
+export interface DailyPlanBlock {
+  taskId: string;
+  period: 'morning' | 'afternoon' | 'evening';
+  timeSlotLabel: string;
+  reason: string;
+}
+
+export interface DailyPlanDeferral {
+  taskId: string;
+  newDateKey: string;
+  reason: string;
+}
+
+export interface DailyPlanPayload {
+  summary: string;
+  blocks: DailyPlanBlock[];
+  deferrals: DailyPlanDeferral[];
+}
+
+export interface AutoScheduleMove {
+  taskId: string;
+  fromDate: string;
+  toDate: string;
+  timeSlotLabel: string;
+  reason: string;
+}
+
+export interface AutoSchedulePayload {
+  summary: string;
+  moves: AutoScheduleMove[];
+}
+
+export interface CoachInsightItem {
+  id: string;
+  title: string;
+  observation: string;
+  recommendation: string;
+  fixAction?: CoPilotProposedAction;
+}
+
+export interface CoachInsightsPayload {
+  insights: CoachInsightItem[];
+}
+
+export async function requestCoPilot(params: {
+  message: string;
+  history: Array<{ role: 'user' | 'assistant'; text: string }>;
+  activeTab: string;
+  todayKey: string;
+  todayShiftLabel: string;
+  todayFreeMinutes: number;
+  tasks: Array<{
+    id: string;
+    title: string;
+    scheduledDate: string;
+    difficulty: string;
+    minutes?: number;
+    completed: boolean;
+    isHabit: boolean;
+    goalTitle?: string;
+    timeSlotLabel?: string;
+  }>;
+  habits: Array<{
+    id: string;
+    title: string;
+    difficulty: string;
+    scheduleLabel: string;
+    shiftPolicy: string;
+    timeOfDay?: string;
+    paused: boolean;
+    completed7d: number;
+  }>;
+  goals: Array<{
+    id: string;
+    title: string;
+    category: string;
+    progressPct: number;
+    paused: boolean;
+  }>;
+  upcomingDays: Array<{
+    dateKey: string;
+    dayLabel: string;
+    shiftLabel: string;
+    freeMinutes: number;
+    existingTaskCount: number;
+  }>;
+  hasPartner: boolean;
+  partnerName?: string;
+  uid?: string | null;
+}): Promise<SystemAIResponseEnvelope<CoPilotPayload>> {
+  const res = await fetch('/api/ai/copilot', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-arise-client-id': getAIClientId(params.uid),
+    },
+    body: JSON.stringify({
+      message: params.message,
+      history: params.history,
+      activeTab: params.activeTab,
+      todayKey: params.todayKey,
+      todayShiftLabel: params.todayShiftLabel,
+      todayFreeMinutes: params.todayFreeMinutes,
+      tasks: params.tasks,
+      habits: params.habits,
+      goals: params.goals,
+      upcomingDays: params.upcomingDays,
+      hasPartner: params.hasPartner,
+      partnerName: params.partnerName,
+    }),
+  });
+  const payload = (await res.json()) as SystemAIResponseEnvelope<CoPilotPayload> & {
+    error?: string;
+  };
+  if (!res.ok || !payload.data) {
+    throw new Error(payload.error || 'Co-Pilot could not answer right now.');
+  }
+  saveLastAIProvider({
+    provider: payload.provider,
+    model: payload.model,
+    answeredAt: new Date().toISOString(),
+  });
+  return payload;
+}
+
+export async function requestDailyPlan(params: {
+  todayKey: string;
+  todayShiftLabel: string;
+  todayFreeMinutes: number;
+  sleepStart: string;
+  sleepEnd: string;
+  pendingTasks: Array<{
+    id: string;
+    title: string;
+    difficulty: string;
+    minutes: number;
+    isHabit: boolean;
+    timeOfDay?: string;
+    goalTitle?: string;
+  }>;
+  upcomingDays: Array<{
+    dateKey: string;
+    dayLabel: string;
+    shiftLabel: string;
+    freeMinutes: number;
+    existingTaskCount: number;
+  }>;
+  uid?: string | null;
+}): Promise<SystemAIResponseEnvelope<DailyPlanPayload>> {
+  const res = await fetch('/api/ai/daily-plan', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-arise-client-id': getAIClientId(params.uid),
+    },
+    body: JSON.stringify({
+      todayKey: params.todayKey,
+      todayShiftLabel: params.todayShiftLabel,
+      todayFreeMinutes: params.todayFreeMinutes,
+      sleepStart: params.sleepStart,
+      sleepEnd: params.sleepEnd,
+      pendingTasks: params.pendingTasks,
+      upcomingDays: params.upcomingDays,
+    }),
+  });
+  const payload = (await res.json()) as SystemAIResponseEnvelope<DailyPlanPayload> & {
+    error?: string;
+  };
+  if (!res.ok || !payload.data) {
+    throw new Error(payload.error || 'Unable to build your daily plan right now.');
+  }
+  saveLastAIProvider({
+    provider: payload.provider,
+    model: payload.model,
+    answeredAt: new Date().toISOString(),
+  });
+  return payload;
+}
+
+export async function requestAutoSchedule(params: {
+  todayKey: string;
+  tasks: Array<{
+    id: string;
+    title: string;
+    scheduledDate: string;
+    difficulty: string;
+    minutes: number;
+    pinned: boolean;
+    isHabit: boolean;
+    goalTitle?: string;
+  }>;
+  upcomingDays: Array<{
+    dateKey: string;
+    dayLabel: string;
+    shiftLabel: string;
+    freeMinutes: number;
+    existingTaskCount: number;
+  }>;
+  uid?: string | null;
+}): Promise<SystemAIResponseEnvelope<AutoSchedulePayload>> {
+  const res = await fetch('/api/ai/auto-schedule', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-arise-client-id': getAIClientId(params.uid),
+    },
+    body: JSON.stringify({
+      todayKey: params.todayKey,
+      tasks: params.tasks,
+      upcomingDays: params.upcomingDays,
+    }),
+  });
+  const payload = (await res.json()) as SystemAIResponseEnvelope<AutoSchedulePayload> & {
+    error?: string;
+  };
+  if (!res.ok || !payload.data) {
+    throw new Error(payload.error || 'Unable to auto-schedule your calendar right now.');
+  }
+  saveLastAIProvider({
+    provider: payload.provider,
+    model: payload.model,
+    answeredAt: new Date().toISOString(),
+  });
+  return payload;
+}
+
+export async function requestCoachInsights(params: {
+  todayKey: string;
+  completionRate14d: number;
+  streak: number;
+  missedCount14d: number;
+  habits: Array<{
+    id: string;
+    title: string;
+    difficulty: string;
+    shiftPolicy: string;
+    timeOfDay?: string;
+    completed7d: number;
+    missed7d: number;
+    paused: boolean;
+  }>;
+  overdueTasks: Array<{
+    id: string;
+    title: string;
+    scheduledDate: string;
+    difficulty: string;
+  }>;
+  upcomingCallDays: string[];
+  uid?: string | null;
+}): Promise<SystemAIResponseEnvelope<CoachInsightsPayload>> {
+  const res = await fetch('/api/ai/coach-insights', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-arise-client-id': getAIClientId(params.uid),
+    },
+    body: JSON.stringify({
+      todayKey: params.todayKey,
+      completionRate14d: params.completionRate14d,
+      streak: params.streak,
+      missedCount14d: params.missedCount14d,
+      habits: params.habits,
+      overdueTasks: params.overdueTasks,
+      upcomingCallDays: params.upcomingCallDays,
+    }),
+  });
+  const payload = (await res.json()) as SystemAIResponseEnvelope<CoachInsightsPayload> & {
+    error?: string;
+  };
+  if (!res.ok || !payload.data) {
+    throw new Error(payload.error || 'Unable to generate coaching insights right now.');
+  }
+  saveLastAIProvider({
+    provider: payload.provider,
+    model: payload.model,
+    answeredAt: new Date().toISOString(),
+  });
+  return payload;
+}
+
+export async function transcribeVoiceAudio(params: {
+  audioBase64: string;
+  mimeType: string;
+  uid?: string | null;
+}): Promise<{ transcript: string; model: string }> {
+  const res = await fetch('/api/ai/transcribe', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-arise-client-id': getAIClientId(params.uid),
+    },
+    body: JSON.stringify({
+      audioBase64: params.audioBase64,
+      mimeType: params.mimeType,
+    }),
+  });
+  const payload = (await res.json()) as { transcript?: string; model?: string; error?: string };
+  if (!res.ok || !payload.transcript) {
+    throw new Error(payload.error || 'Could not transcribe voice recording.');
+  }
+  return { transcript: payload.transcript, model: payload.model || 'gemini-3.5-transcribe' };
+}
+

@@ -5,6 +5,7 @@ import {
   Activity,
   AlertTriangle,
   Award,
+  CalendarClock,
   CalendarDays,
   CheckCircle2,
   ChevronDown,
@@ -15,7 +16,9 @@ import {
   Clock,
   Coins,
   Compass,
+  Feather,
   Flame,
+  LayoutGrid,
   ListChecks,
   Loader2,
   LogIn,
@@ -34,6 +37,7 @@ import {
   Sparkles,
   Target,
   Trash2,
+  Wand2,
   X,
 } from 'lucide-react';
 import {
@@ -149,6 +153,7 @@ import {
 import { notify, SystemNotifyType } from './lib/systemNotify';
 import {
   AIQuotaSnapshot,
+  AutoScheduleMove,
   BreakdownResultPayload,
   BriefingResultPayload,
   buildCompactAIContext,
@@ -156,18 +161,31 @@ import {
   callClientGoalClarify,
   callClientGoalLookup,
   callClientSystemAI,
+  CoachInsightItem,
+  CoPilotProposedAction,
+  DailyPlanPayload,
   EvaluationResultPayload,
   fetchAIStatus,
   hasAppliedEodDifficultyToday,
   incrementTodayMissedCount,
   LastAIProviderRecord,
+  LightenDayPayload,
   loadLastAIProvider,
   markEodDifficultyAppliedToday,
   MonthlyEvaluationResultPayload,
   PenaltyTaskResultPayload,
+  requestCoachInsights,
+  requestDailyPlan,
   resetTodayMissedCount,
+  SmartCapturePayload,
   WeeklyEvaluationResultPayload,
 } from './lib/aiClient';
+import {
+  buildLocalBriefing,
+  buildLocalEodEvaluation,
+  buildLocalPenaltyBriefing,
+  buildLocalPenaltyTask,
+} from './lib/localSystemCopy';
 import {
   buildDeterministicClarifyQuestions,
   ClarifyQuestion,
@@ -191,6 +209,7 @@ import { PublicHunterCardView } from './components/PublicHunterCardView';
 import { EndOfDayCheckInModal } from './components/EndOfDayCheckInModal';
 import { SplitOrExtendTaskModal } from './components/SplitOrExtendTaskModal';
 import {
+  addDaysToDateKey,
   formatShortDateLabel,
   getOverdueGoalTasks,
   SplitTaskSessionDraft,
@@ -231,6 +250,11 @@ import { DuoBossCard, WeeklyBossCard } from './components/WeeklyBossCard';
 import { WeeklyActivityCard } from './components/WeeklyActivityCard';
 import { PartnerHubView } from './components/PartnerHubView';
 import { SharedGoalsSection } from './components/SharedGoalsSection';
+import { QuickAddSheet } from './components/QuickAddSheet';
+import { AICoPilotDrawer, CoPilotLiveContext } from './components/AICoPilotDrawer';
+import { AIAutoScheduleModal } from './components/AIAutoScheduleModal';
+import { TodayAiPlanCard } from './components/TodayAiPlanCard';
+import { LightenDayModal } from './components/LightenDayModal';
 import {
   claimPartnerInvite,
   clearPartnerLivePenaltyTask,
@@ -278,6 +302,7 @@ const LOCAL_ROTA_STORAGE_KEY = 'arise_shift_rota_v1';
 const LOCAL_HABITS_STORAGE_KEY = 'arise_recurring_habits_v1';
 const ONBOARDING_DONE_KEY = 'arise_profile_onboarded_v1';
 const SIDEBAR_AUTO_COLLAPSE_KEY = 'arise_sidebar_auto_collapse_v1';
+const SIMPLE_DAY_VIEW_KEY = 'arise_simple_day_view_v1';
 
 function loadLocalHabits(): RecurringHabit[] {
   try {
@@ -468,9 +493,62 @@ export default function App() {
   const unsubRotaRef = useRef<(() => void) | null>(null);
   const unsubHabitsRef = useRef<(() => void) | null>(null);
   const materializedHabitKeysRef = useRef<Set<string>>(new Set());
+  const completingTaskIdsRef = useRef<Set<string>>(new Set());
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>('hunter');
-  const [profileHubTab, setProfileHubTab] = useState<'status' | 'progression' | 'account' | 'options'>('status');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('today');
+  const [todaySubTab, setTodaySubTab] = useState<'quests' | 'habits'>('quests');
+  const [lightenDayOpen, setLightenDayOpen] = useState(false);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [coPilotOpen, setCoPilotOpen] = useState(false);
+  const [coPilotInitialMode, setCoPilotInitialMode] = useState<'chat' | 'coach'>('chat');
+  const [coPilotInitialPrompt, setCoPilotInitialPrompt] = useState<string | null>(null);
+  const [autoScheduleOpen, setAutoScheduleOpen] = useState(false);
+  const [dailyPlan, setDailyPlan] = useState<DailyPlanPayload | null>(() => {
+    try {
+      const raw = localStorage.getItem('arise_today_ai_plan_v1');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { date?: string; plan?: DailyPlanPayload };
+      return parsed?.date === getLocalDateKey() && parsed.plan ? parsed.plan : null;
+    } catch {
+      return null;
+    }
+  });
+  const [dailyPlanApplied, setDailyPlanApplied] = useState(false);
+  const [dailyPlanLoading, setDailyPlanLoading] = useState(false);
+  const [coachInsights, setCoachInsights] = useState<CoachInsightItem[]>(() => {
+    try {
+      const raw = localStorage.getItem('arise_coach_insights_v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as { date?: string; insights?: CoachInsightItem[] };
+      return parsed?.date === getLocalDateKey() && Array.isArray(parsed.insights)
+        ? parsed.insights
+        : [];
+    } catch {
+      return [];
+    }
+  });
+  const [coachLoading, setCoachLoading] = useState(false);
+  const [appliedCoachInsightIds, setAppliedCoachInsightIds] = useState<string[]>([]);
+  const [dismissedCoachDate, setDismissedCoachDate] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem('arise_coach_nudge_dismissed_v1');
+    } catch {
+      return null;
+    }
+  });
+  const [simpleDayViewPref, setSimpleDayViewPref] = useState<boolean | null>(() => {
+    try {
+      const saved = localStorage.getItem(SIMPLE_DAY_VIEW_KEY);
+      if (saved === 'true') return true;
+      if (saved === 'false') return false;
+    } catch {
+      // ignore storage errors
+    }
+    return null;
+  });
+  const [profileHubTab, setProfileHubTab] = useState<
+    'status' | 'rewards' | 'progression' | 'account' | 'options'
+  >('status');
   const [mobileNavStyle, setMobileNavStyle] = useState<MobileNavStyle>(() => {
     try {
       const saved = localStorage.getItem(MOBILE_NAV_STYLE_KEY);
@@ -480,8 +558,9 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
-    return 'floating-orb';
+    return 'bottom-bar';
   });
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const handleChangeMobileNavStyle = (next: MobileNavStyle) => {
     setMobileNavStyle(next);
     try {
@@ -554,7 +633,8 @@ export default function App() {
     const dToday = new Date(`${getLocalDateKey()}T00:00:00`);
     const diffDays = Math.floor((dTarget.getTime() - dToday.getTime()) / 86400000);
     setQuestWeekOffset(diffDays > 0 ? Math.floor(diffDays / 7) : 0);
-    setActiveTab('quests');
+    setTodaySubTab('quests');
+    setActiveTab('today');
   };
   const [user, setUser] = useState<User | null>(null);
   const [isAnonymousSession, setIsAnonymousSession] = useState(false);
@@ -1735,6 +1815,138 @@ export default function App() {
     profile.lastMonthlyEvalMonth,
   ]);
 
+  const autoCoachAttemptedKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!authReady || !hasCompletedOnboarding || needsCloudProfileSetup || aiQuotaReached) return;
+    if (user && !cloudProfile) return;
+    if (coachInsights.length > 0 || coachLoading) return;
+    const today = getLocalDateKey();
+    if (autoCoachAttemptedKeyRef.current === today) return;
+    try {
+      if (localStorage.getItem('arise_coach_auto_checked_v1') === today) return;
+    } catch {
+      // ignore storage errors
+    }
+
+    const overdueCount = tasks.filter(
+      (t) => !t.completed && !t.isRecoveryQuest && t.scheduledDate < today
+    ).length;
+    const activeHabits = habits.filter((h) => !h.paused);
+    const threeDaysAgo = addDaysToDateKey(today, -3);
+    const strugglingHabits = activeHabits.filter((h) => {
+      const doneRecent = tasks.filter(
+        (t) => t.habitId === h.id && t.completed && t.scheduledDate >= threeDaysAgo
+      ).length;
+      return doneRecent === 0;
+    });
+
+    const hasRealFriction =
+      overdueCount >= 2 || (profile.tasksCompleted >= 3 && strugglingHabits.length >= 1);
+    if (!hasRealFriction) return;
+
+    autoCoachAttemptedKeyRef.current = today;
+    try {
+      localStorage.setItem('arise_coach_auto_checked_v1', today);
+    } catch {
+      // ignore
+    }
+
+    const historyEntries = Object.entries(profile.dailyHistory || {})
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(-14);
+    let completed14 = 0;
+    let total14 = 0;
+    for (const [, entry] of historyEntries) {
+      completed14 += entry.completed ?? 0;
+      total14 += entry.total ?? 0;
+    }
+    const completionRate14d = total14 > 0 ? Math.round((completed14 / total14) * 100) : 100;
+    const missedCount14d = Math.max(0, total14 - completed14);
+    const sevenDaysAgo = addDaysToDateKey(today, -7);
+
+    const habitPayload = habits.slice(0, 18).map((h) => {
+      const done7 = tasks.filter(
+        (t) => t.habitId === h.id && t.completed && t.scheduledDate >= sevenDaysAgo
+      ).length;
+      return {
+        id: h.id,
+        title: h.title,
+        difficulty: h.difficulty,
+        shiftPolicy: h.shiftPolicy,
+        timeOfDay: h.timeOfDay,
+        completed7d: done7,
+        missed7d: h.paused ? 0 : Math.max(0, 7 - done7),
+        paused: h.paused,
+      };
+    });
+
+    const overdueTasks = tasks
+      .filter((t) => !t.completed && !t.isRecoveryQuest && t.scheduledDate < today)
+      .slice(0, 12)
+      .map((t) => ({
+        id: t.id,
+        title: t.title,
+        scheduledDate: t.scheduledDate,
+        difficulty: t.difficulty,
+      }));
+
+    const upcomingCallDays: string[] = [];
+    for (let i = 0; i < 14; i += 1) {
+      const dk = addDaysToDateKey(today, i);
+      const st = rota.entries[dk];
+      if (st === 'call_24h' || st === 'night' || st === 'post_call') {
+        const def = resolveShiftDef(rota.settings, st);
+        upcomingCallDays.push(`${dk} (${def.label})`);
+      }
+    }
+
+    void requestCoachInsights({
+      todayKey: today,
+      completionRate14d,
+      streak: profile.currentStreak,
+      missedCount14d,
+      habits: habitPayload,
+      overdueTasks,
+      upcomingCallDays,
+      uid: user?.uid,
+    })
+      .then((res) => {
+        setCoachInsights(res.data.insights);
+        setAiQuota((prev) => ({
+          ...prev,
+          quotaUsed: res.quotaUsed,
+          quotaRemaining: res.quotaRemaining,
+          dailyLimit: res.dailyLimit,
+        }));
+        try {
+          localStorage.setItem(
+            'arise_coach_insights_v1',
+            JSON.stringify({ date: today, insights: res.data.insights })
+          );
+        } catch {
+          // ignore
+        }
+      })
+      .catch(() => {
+        // Silent background check — never disrupt Today on failure
+      });
+  }, [
+    authReady,
+    hasCompletedOnboarding,
+    needsCloudProfileSetup,
+    aiQuotaReached,
+    user,
+    cloudProfile,
+    coachInsights.length,
+    coachLoading,
+    tasks,
+    habits,
+    profile.tasksCompleted,
+    profile.currentStreak,
+    profile.dailyHistory,
+    rota,
+  ]);
+
   const maxQuestWeekOffset = useMemo(() => {
     const todayDate = new Date(`${getLocalDateKey()}T00:00:00`);
     let maxDays = 0;
@@ -1988,7 +2200,9 @@ export default function App() {
   const rankProgressPct = rankAdvancement.rankProgressPercent;
 
   const handleCompleteTask = async (task: DailyTask) => {
-    if (task.completed) return;
+    if (task.completed || completingTaskIdsRef.current.has(task.id)) return;
+    completingTaskIdsRef.current.add(task.id);
+    try {
 
     const prevLevel = getLevelProgress(profile.totalXp).level;
     const prevRank = getRankFromXp(profile.totalXp).rank;
@@ -2099,7 +2313,7 @@ export default function App() {
     draftProfile.unlockedBadgeIds = nextBadges;
 
     if (isCloudMode && user) {
-      await completeCloudTask(
+      const completionResult = await completeCloudTask(
         user.uid,
         task,
         xp,
@@ -2108,6 +2322,9 @@ export default function App() {
         primaryStat,
         statXpGain
       );
+      if (completionResult?.alreadyCompleted) {
+        return;
+      }
       await updateCloudProgression(user.uid, draftProfile);
     } else {
       commitLocalSnapshot((prev) => ({
@@ -2243,6 +2460,9 @@ export default function App() {
         title: parentGoal.title,
         body: `All steps for "${parentGoal.title}" cleared. A new Shadow Soldier can now be viewed in your Shadow Army.`,
       });
+    }
+    } finally {
+      completingTaskIdsRef.current.delete(task.id);
     }
   };
 
@@ -2995,7 +3215,8 @@ export default function App() {
         tasks: [...newTasks, ...prev.tasks],
       }));
     }
-    setActiveTab('quests');
+    setTodaySubTab('quests');
+    setActiveTab('today');
     setQuestWeekOffset(0);
     setSelectedDate(todayKey);
     notify({
@@ -3524,8 +3745,9 @@ export default function App() {
   };
 
   const handleCompleteHabitToday = async (habit: RecurringHabit) => {
+    const deterministicId = buildHabitTaskId(habit.id, todayKey);
     const existing = tasks.find(
-      (t) => t.habitId === habit.id && t.scheduledDate === todayKey
+      (t) => t.id === deterministicId || (t.habitId === habit.id && t.scheduledDate === todayKey)
     );
     if (existing) {
       if (existing.completed) return;
@@ -3537,7 +3759,8 @@ export default function App() {
     if (!materialized) return;
 
     if (isCloudMode && user) {
-      await ensureCloudHabitTask(user.uid, materialized);
+      const status = await ensureCloudHabitTask(user.uid, materialized);
+      if (status === 'exists_completed') return;
     }
     await handleCompleteTask(materialized);
   };
@@ -3818,7 +4041,8 @@ export default function App() {
       }));
     }
 
-    setActiveTab('quests');
+    setTodaySubTab('quests');
+    setActiveTab('today');
     setQuestWeekOffset(0);
     setSelectedDate(todayKey);
     notify({
@@ -4303,135 +4527,90 @@ export default function App() {
     }
   };
 
+  // Instant local End-of-Day Verdict (0ms latency, preserves AI quota for high-leverage actions)
   const handleRequestEvaluation = async (): Promise<EvaluationResultPayload> => {
-    if (aiInFlight) {
-      throw new Error('[SYSTEM] Wait for the active AI request to finish.');
-    }
-    if (aiQuotaReached) {
-      notify({
-        type: 'warning',
-        stamp: 'AI QUOTA',
-        title: 'Daily AI Quota Reached',
-        body: '[SYSTEM] Daily AI quota reached.',
-      });
-      throw new Error('[SYSTEM] Daily AI quota reached.');
-    }
-    setAiInFlight(true);
-    try {
-      const context = buildCompactAIContext({ profile, goals, tasks });
-      const res = await callClientSystemAI<EvaluationResultPayload>({
-        task: 'evaluation',
-        context,
-        uid: user?.uid,
-      });
-      syncAfterAIResponse(res);
-      notify({
-        type: 'ai_message',
-        stamp: 'END-OF-DAY VERDICT',
-        title: 'End-of-Day System Verdict',
-        body: res.data.verdict,
-      });
+    const context = buildCompactAIContext({ profile, goals, tasks });
+    const evalData = buildLocalEodEvaluation({
+      todayTasks: todayAllTasks,
+      missedTodayCount: context.missedTodayCount ?? 0,
+      streak: profile.currentStreak,
+    });
+    notify({
+      type: 'ai_message',
+      stamp: 'END-OF-DAY VERDICT',
+      title: 'End-of-Day System Verdict',
+      body: evalData.verdict,
+    });
 
-      const change = res.data.difficulty_change;
-      const alreadyAppliedToday = hasAppliedEodDifficultyToday();
-      let appliedShiftedCount = 0;
+    const change = evalData.difficulty_change;
+    const alreadyAppliedToday = hasAppliedEodDifficultyToday();
+    let appliedShiftedCount = 0;
 
-      if (change !== 0 && !alreadyAppliedToday) {
-        const updates: Array<{ taskId: string; difficulty: TaskDifficulty }> = [];
-        for (const t of tasks) {
-          if (!t.completed && !t.isRecoveryQuest && t.scheduledDate >= todayKey) {
-            const shifted = shiftDifficultyRank(t.difficulty, change);
-            if (shifted !== t.difficulty) {
-              updates.push({ taskId: t.id, difficulty: shifted });
-            }
+    if (change !== 0 && !alreadyAppliedToday) {
+      const updates: Array<{ taskId: string; difficulty: TaskDifficulty }> = [];
+      for (const t of tasks) {
+        if (!t.completed && !t.isRecoveryQuest && t.scheduledDate >= todayKey) {
+          const shifted = shiftDifficultyRank(t.difficulty, change);
+          if (shifted !== t.difficulty) {
+            updates.push({ taskId: t.id, difficulty: shifted });
           }
-        }
-
-        if (updates.length > 0) {
-          const updateMap = new Map(updates.map((u) => [u.taskId, u.difficulty]));
-          if (isCloudMode && user) {
-            await updateCloudTaskDifficulties(user.uid, updates);
-          } else {
-            commitLocalSnapshot((prev) => ({
-              ...prev,
-              tasks: prev.tasks.map((t) => {
-                const nextDiff = updateMap.get(t.id);
-                return nextDiff ? { ...t, difficulty: nextDiff } : t;
-              }),
-            }));
-          }
-          appliedShiftedCount = updates.length;
-        }
-        markEodDifficultyAppliedToday();
-
-        if (appliedShiftedCount > 0) {
-          showToast(
-            change > 0 ? 'Difficulty Scaled Up (+1)' : 'Difficulty Adjusted (-1)',
-            `Adjusted ${appliedShiftedCount} upcoming quest(s) by ${change > 0 ? '+1' : '-1'} rank tier.`,
-            change > 0 ? 'info' : 'penalty'
-          );
         }
       }
 
-      return {
-        ...res.data,
-        appliedShiftedCount,
-        alreadyAppliedToday,
-      };
-    } catch (err) {
-      throw handleAIErrorState(err);
-    } finally {
-      setAiInFlight(false);
+      if (updates.length > 0) {
+        const updateMap = new Map(updates.map((u) => [u.taskId, u.difficulty]));
+        if (isCloudMode && user) {
+          await updateCloudTaskDifficulties(user.uid, updates);
+        } else {
+          commitLocalSnapshot((prev) => ({
+            ...prev,
+            tasks: prev.tasks.map((t) => {
+              const nextDiff = updateMap.get(t.id);
+              return nextDiff ? { ...t, difficulty: nextDiff } : t;
+            }),
+          }));
+        }
+        appliedShiftedCount = updates.length;
+      }
+      markEodDifficultyAppliedToday();
+
+      if (appliedShiftedCount > 0) {
+        showToast(
+          change > 0 ? 'Difficulty Scaled Up (+1)' : 'Difficulty Adjusted (-1)',
+          `Adjusted ${appliedShiftedCount} upcoming quest(s) by ${change > 0 ? '+1' : '-1'} rank tier.`,
+          change > 0 ? 'info' : 'penalty'
+        );
+      }
     }
+
+    return {
+      ...evalData,
+      appliedShiftedCount,
+      alreadyAppliedToday,
+    };
   };
 
+  // Instant local System Briefing (0ms latency, zero AI quota burn)
   const handleRequestBriefing = async () => {
-    if (aiInFlight) return;
-    if (aiQuotaReached) {
-      setBriefingError('[SYSTEM] Daily AI quota reached.');
-      return;
-    }
     setBriefingError(null);
-    setAiInFlight(true);
-    try {
-      const context = buildCompactAIContext({ profile, goals, tasks });
-      const res = await callClientSystemAI<BriefingResultPayload>({
-        task: 'briefing',
-        context,
-        uid: user?.uid,
-      });
-      syncAfterAIResponse(res);
-      setSystemBriefing(res.data);
-    } catch (err) {
-      const normalized = handleAIErrorState(err);
-      setBriefingError(normalized.message);
-    } finally {
-      setAiInFlight(false);
-    }
+    const todayAvail = computeDayAvailability({ dateKey: todayKey, rota });
+    const shiftDef = resolveShiftDef(rota.settings, todayAvail.shiftType);
+    const briefing = buildLocalBriefing({
+      profile,
+      todayTasks: todayAllTasks,
+      shiftLabel: shiftDef.isUnknown ? undefined : shiftDef.label,
+    });
+    setSystemBriefing(briefing);
   };
 
+  // Instant local Penalty Directive
   const handleRequestPenaltyDirective = async (): Promise<BriefingResultPayload> => {
-    if (aiInFlight) {
-      throw new Error('[SYSTEM] Wait for the active AI request to finish.');
-    }
-    if (aiQuotaReached) {
-      throw new Error('[SYSTEM] Daily AI quota reached.');
-    }
-    setAiInFlight(true);
-    try {
-      const context = buildCompactAIContext({ profile, goals, tasks });
-      const res = await callClientSystemAI<BriefingResultPayload>({
-        task: 'penalty',
-        context,
-        uid: user?.uid,
-      });
-      syncAfterAIResponse(res);
-      return res.data;
-    } catch (err) {
-      throw handleAIErrorState(err);
-    } finally {
-      setAiInFlight(false);
-    }
+    const missedCount = profile.penalty?.missedTasksCount ?? 3;
+    const xpAtRisk = Math.min(profile.totalXp, profile.penalty?.pendingPenaltyXp ?? 0);
+    return {
+      message: buildLocalPenaltyBriefing(missedCount, xpAtRisk),
+      focusQuestTitle: null,
+    };
   };
 
   const handleUpdatePartnerTaskBank = async (nextTasks: string[]) => {
@@ -4449,45 +4628,918 @@ export default function App() {
     }
   };
 
+  // Instant local Penalty Dimension Trial Task
   const handleGenerateDimensionSystemTask = async (): Promise<PenaltyTaskResultPayload> => {
-    if (aiInFlight) {
-      throw new Error('[SYSTEM] Wait for the active AI request to finish.');
-    }
-    if (aiQuotaReached) {
-      throw new Error('[SYSTEM] Daily AI quota reached.');
-    }
     if (profile.penalty?.dimensionSystemTask) {
       return profile.penalty.dimensionSystemTask;
     }
-    setAiInFlight(true);
+    const trial = buildLocalPenaltyTask(profile.penalty?.missedRanks ?? ['D', 'D', 'C']);
+    if (profile.penalty?.mode === 'dimension') {
+      const nextProfile: CloudHunterProfile = {
+        ...profile,
+        penalty: {
+          ...profile.penalty,
+          dimensionSystemTask: trial,
+        },
+      };
+      if (isCloudMode && user) {
+        await updateCloudProgression(user.uid, nextProfile);
+      } else {
+        commitLocalSnapshot((prev) => ({ ...prev, profile: nextProfile }));
+      }
+    }
+    return trial;
+  };
+
+  // Universal Quick-Add Handlers
+  const handleQuickAddQuestFromBar = async (title: string, targetDateKey?: string) => {
+    const cleanTitle = title.trim();
+    if (!cleanTitle) return;
+    const scheduledDate = targetDateKey || selectedDate || todayKey;
+    const primaryStat = inferPrimaryStat(cleanTitle, 'Quick Quest', 'side');
+    if (isCloudMode && user) {
+      await createCloudTask(user.uid, {
+        goalId: 'side_quest',
+        questType: 'side',
+        title: cleanTitle,
+        difficulty: 'D',
+        scheduledDate,
+        isRecoveryQuest: false,
+        primaryStat,
+      });
+    } else {
+      const newTask: DailyTask = {
+        id: makeId('task'),
+        goalId: 'side_quest',
+        questType: 'side',
+        title: cleanTitle,
+        difficulty: 'D',
+        scheduledDate,
+        completed: false,
+        isRecoveryQuest: false,
+        primaryStat,
+      };
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        tasks: [newTask, ...prev.tasks],
+      }));
+    }
+    setTodaySubTab('quests');
+    showToast(
+      'Quest Added',
+      `"${cleanTitle}" added to ${scheduledDate === todayKey ? 'Today' : scheduledDate}.`,
+      'info'
+    );
+  };
+
+  const handleQuickAddHabitFromBar = async (title: string) => {
+    const cleanTitle = title.trim();
+    if (!cleanTitle) return;
+    const newHabit: RecurringHabit = {
+      id: makeId('habit'),
+      title: cleanTitle,
+      questType: 'side',
+      goalId: 'side_quest',
+      difficulty: 'E',
+      primaryStat: inferPrimaryStat(cleanTitle, 'Habit', 'side'),
+      estimatedMinutes: 15,
+      scheduleMode: 'daily',
+      customDays: [0, 1, 2, 3, 4, 5, 6],
+      shiftPolicy: 'always',
+      timeOfDay: 'anytime',
+      paused: false,
+      createdAt: new Date().toISOString(),
+    };
+    await handleSaveHabit(newHabit);
+    setTodaySubTab('habits');
+    showToast('Habit Added', `"${cleanTitle}" scheduled daily.`, 'info');
+  };
+
+  const handleQuickAddGoalFromBar = async (title: string) => {
+    const cleanTitle = title.trim();
+    if (!cleanTitle) return;
+    await handleSaveGoal(
+      {
+        title: cleanTitle,
+        category: 'Skill',
+        targetDays: 30,
+      },
+      [
+        {
+          title: `${cleanTitle} — Day 1 starter session (30m)`,
+          difficulty: 'D',
+          dayOffset: 0,
+          estimatedMinutes: 30,
+        },
+        {
+          title: `${cleanTitle} — Midpoint milestone`,
+          difficulty: 'C',
+          dayOffset: 14,
+          estimatedMinutes: 30,
+        },
+      ]
+    );
+  };
+
+  const mapCaptureGoalCategory = (raw: string): Goal['category'] => {
+    if (raw === 'Fitness' || raw === 'Health') return 'Fitness';
+    if (raw === 'Work') return 'Career';
+    if (raw === 'Study' || raw === 'Skill') return 'Skill';
+    return 'Skill';
+  };
+
+  const mapCaptureShiftType = (
+    raw: 'normal_work' | 'call_24h' | 'night' | 'post_call' | 'day_off'
+  ): PaintedShiftType => {
+    if (raw === 'call_24h') return 'call_24h';
+    if (raw === 'night') return 'night';
+    if (raw === 'post_call') return 'post_call';
+    if (raw === 'day_off') return 'off';
+    return 'day';
+  };
+
+  const handleApplySmartCapture = async (plan: SmartCapturePayload) => {
+    let addedCount = 0;
+
+    // 1. Apply parsed quests
+    for (const q of plan.quests) {
+      const matchedGoal = q.goalTitle
+        ? goals.find((g) => g.title.toLowerCase().includes(q.goalTitle!.toLowerCase()))
+        : undefined;
+      const goalId = matchedGoal?.id ?? 'side_quest';
+      const questType: QuestType = matchedGoal ? 'main' : 'side';
+      const primaryStat = inferPrimaryStat(q.title, q.category, questType);
+
+      if (isCloudMode && user) {
+        await createCloudTask(user.uid, {
+          goalId,
+          questType,
+          title: q.title,
+          difficulty: q.difficulty,
+          scheduledDate: q.dateKey,
+          isRecoveryQuest: false,
+          primaryStat,
+        });
+      } else {
+        const newTask: DailyTask = {
+          id: makeId('task'),
+          goalId,
+          questType,
+          title: q.title,
+          difficulty: q.difficulty,
+          scheduledDate: q.dateKey,
+          completed: false,
+          isRecoveryQuest: false,
+          primaryStat,
+          estimatedMinutes: q.minutes,
+        };
+        commitLocalSnapshot((prev) => ({
+          ...prev,
+          tasks: [newTask, ...prev.tasks],
+        }));
+      }
+      addedCount += 1;
+    }
+
+    // 2. Apply parsed habits
+    for (const h of plan.habits) {
+      const scheduleMode: HabitScheduleMode =
+        h.cadence === 'weekdays' ? 'weekdays' : h.cadence === 'weekends' ? 'custom' : 'daily';
+      const customDays =
+        h.cadence === 'weekends'
+          ? [0, 6]
+          : h.cadence === 'weekdays'
+            ? [1, 2, 3, 4, 5]
+            : [0, 1, 2, 3, 4, 5, 6];
+      const newHabit: RecurringHabit = {
+        id: makeId('habit'),
+        title: h.title,
+        questType: 'side',
+        goalId: 'side_quest',
+        difficulty: h.difficulty,
+        primaryStat: inferPrimaryStat(h.title, h.category, 'side'),
+        estimatedMinutes: 15,
+        scheduleMode,
+        customDays,
+        shiftPolicy: 'always',
+        timeOfDay: 'anytime',
+        paused: false,
+        createdAt: new Date().toISOString(),
+      };
+      await handleSaveHabit(newHabit);
+      addedCount += 1;
+    }
+
+    // 3. Apply parsed shift rota updates
+    if (plan.shifts.length > 0) {
+      const nextEntries = { ...rota.entries };
+      const changedMonthKeys = new Set<string>();
+      for (const s of plan.shifts) {
+        nextEntries[s.dateKey] = mapCaptureShiftType(s.shiftType);
+        changedMonthKeys.add(s.dateKey.slice(0, 7));
+        addedCount += 1;
+      }
+      await handleSaveRota({ ...rota, entries: nextEntries }, Array.from(changedMonthKeys), false);
+    }
+
+    // 4. Apply parsed goals
+    for (const g of plan.goals) {
+      await handleSaveGoal(
+        {
+          title: g.title,
+          category: mapCaptureGoalCategory(g.category),
+          targetDays: g.targetDays,
+        },
+        [
+          {
+            title: `${g.title} — Day 1 starter (${g.dailyMinutes}m)`,
+            difficulty: g.dailyMinutes <= 20 ? 'E' : g.dailyMinutes <= 40 ? 'D' : 'C',
+            dayOffset: 0,
+            estimatedMinutes: g.dailyMinutes,
+          },
+        ]
+      );
+      addedCount += 1;
+    }
+
+    // 5. Apply parsed partner shared quests (if paired)
+    if (isPaired && partnership && user && plan.partnerTasks.length > 0) {
+      for (const p of plan.partnerTasks) {
+        await createSharedPartnerItem(partnership, user.uid, {
+          kind: 'shared_quest',
+          title: p.title,
+          difficulty: p.difficulty,
+          primaryStat: inferPrimaryStat(p.title, 'Shared Quest', 'side'),
+          scheduledDate: p.dateKey,
+        });
+        addedCount += 1;
+      }
+    }
+
+    showToast(
+      'Smart Capture Applied',
+      `Added ${addedCount} ${addedCount === 1 ? 'item' : 'items'} from your note.`,
+      'info'
+    );
+  };
+
+  const handleApplyLightenDay = async (plan: LightenDayPayload) => {
+    const deferMap = new Map(plan.deferrals.map((d) => [d.taskId, d]));
+    const shrinkMap = new Map(plan.shrinks.map((s) => [s.taskId, s]));
+
+    if (isCloudMode && user) {
+      for (const d of plan.deferrals) {
+        await updateCloudTaskDetails(user.uid, d.taskId, {
+          scheduledDate: d.newDateKey,
+          placementReason: d.reason,
+        });
+      }
+      for (const s of plan.shrinks) {
+        await updateCloudTaskDetails(user.uid, s.taskId, {
+          title: s.newTitle,
+          difficulty: s.newDifficulty,
+          placementReason: s.reason,
+        });
+      }
+    } else {
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) => {
+          const def = deferMap.get(t.id);
+          if (def) {
+            return { ...t, scheduledDate: def.newDateKey, placementReason: def.reason };
+          }
+          const sh = shrinkMap.get(t.id);
+          if (sh) {
+            return {
+              ...t,
+              title: sh.newTitle,
+              difficulty: sh.newDifficulty,
+              placementReason: sh.reason,
+            };
+          }
+          return t;
+        }),
+      }));
+    }
+
+    showToast(
+      'Day Lightened',
+      `Kept ${plan.keepIds.length}, shrunk ${plan.shrinks.length}, moved ${plan.deferrals.length} to lighter days.`,
+      'info'
+    );
+  };
+
+  const upcomingDays14: Array<{
+    dateKey: string;
+    dayLabel: string;
+    shiftLabel: string;
+    freeMinutes: number;
+    existingTaskCount: number;
+  }> = [];
+  for (let i = 0; i < 14; i += 1) {
+    const dk = addDaysToDateKey(todayKey, i);
+    const avail = computeDayAvailability({ dateKey: dk, rota });
+    const def = resolveShiftDef(rota.settings, avail.shiftType);
+    const count = tasks.filter((t) => !t.completed && t.scheduledDate === dk).length;
+    upcomingDays14.push({
+      dateKey: dk,
+      dayLabel: i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : formatShortDateLabel(dk, todayKey),
+      shiftLabel: def.label,
+      freeMinutes: avail.remainingMinutes,
+      existingTaskCount: count,
+    });
+  }
+
+  const coPilotLiveContext: CoPilotLiveContext = (() => {
+    const goalTitleMap = new Map(goals.map((g) => [g.id, g.title]));
+    const todayAvail = computeDayAvailability({ dateKey: todayKey, rota });
+    const todayDef = resolveShiftDef(rota.settings, todayAvail.shiftType);
+    const sevenDaysAgo = addDaysToDateKey(todayKey, -7);
+
+    return {
+      activeTab,
+      todayKey,
+      todayShiftLabel: todayDef.label,
+      todayFreeMinutes: todayAvail.remainingMinutes,
+      tasks: tasks
+        .filter((t) => !t.isRecoveryQuest && (!t.completed || t.scheduledDate === todayKey))
+        .sort((a, b) => {
+          const aPri = a.scheduledDate <= todayKey && !a.completed ? 0 : a.scheduledDate === todayKey ? 1 : 2;
+          const bPri = b.scheduledDate <= todayKey && !b.completed ? 0 : b.scheduledDate === todayKey ? 1 : 2;
+          if (aPri !== bPri) return aPri - bPri;
+          return a.scheduledDate.localeCompare(b.scheduledDate);
+        })
+        .slice(0, 28)
+        .map((t) => ({
+          id: t.id,
+          title: t.title,
+          scheduledDate: t.scheduledDate,
+          difficulty: t.difficulty,
+          minutes: t.estimatedMinutes ?? 30,
+          completed: t.completed,
+          isHabit: Boolean(t.habitId),
+          goalTitle: t.goalId ? goalTitleMap.get(t.goalId) : undefined,
+          timeSlotLabel: t.timeSlotLabel,
+        })),
+      habits: habits.slice(0, 15).map((h) => {
+        const completed7d = tasks.filter(
+          (t) => t.habitId === h.id && t.completed && t.scheduledDate >= sevenDaysAgo
+        ).length;
+        return {
+          id: h.id,
+          title: h.title,
+          difficulty: h.difficulty,
+          scheduleLabel: h.scheduleMode,
+          shiftPolicy: h.shiftPolicy,
+          timeOfDay: h.timeOfDay,
+          paused: h.paused,
+          completed7d,
+        };
+      }),
+      goals: goals.slice(0, 12).map((g) => {
+        const pct = g.totalSteps > 0 ? Math.round((g.completedSteps / g.totalSteps) * 100) : 0;
+        return {
+          id: g.id,
+          title: g.title,
+          category: g.category,
+          progressPct: Math.min(100, Math.max(0, pct)),
+          paused: Boolean(g.paused),
+        };
+      }),
+      upcomingDays: upcomingDays14,
+      hasPartner: isPaired,
+      partnerName: partnerName ?? undefined,
+    };
+  })();
+
+  const handleExecuteCoPilotActions = async (
+    actions: CoPilotProposedAction[]
+  ): Promise<number> => {
+    let appliedCount = 0;
+    const shiftUpdates: Record<string, PaintedShiftType> = {};
+    const changedMonthKeys = new Set<string>();
+
+    for (const act of actions) {
+      if (act.type === 'create_task' && act.title) {
+        const matchedGoal = act.goalTitle
+          ? goals.find((g) => g.title.toLowerCase().includes(act.goalTitle!.toLowerCase()))
+          : undefined;
+        const goalId = matchedGoal?.id ?? 'side_quest';
+        const questType: QuestType = matchedGoal ? 'main' : 'side';
+        const dateKey = act.dateKey || todayKey;
+        const difficulty: TaskDifficulty = act.difficulty ?? 'D';
+        const primaryStat = inferPrimaryStat(act.title, act.category || 'Quest', questType);
+        if (isCloudMode && user) {
+          await createCloudTask(user.uid, {
+            goalId,
+            questType,
+            title: act.title,
+            difficulty,
+            scheduledDate: dateKey,
+            isRecoveryQuest: false,
+            primaryStat,
+          });
+        } else {
+          const newTask: DailyTask = {
+            id: makeId('task'),
+            goalId,
+            questType,
+            title: act.title,
+            difficulty,
+            scheduledDate: dateKey,
+            completed: false,
+            isRecoveryQuest: false,
+            primaryStat,
+            estimatedMinutes: act.minutes ?? 30,
+            timeSlotLabel: act.timeSlotLabel,
+          };
+          commitLocalSnapshot((prev) => ({ ...prev, tasks: [newTask, ...prev.tasks] }));
+        }
+        appliedCount += 1;
+      } else if (act.type === 'move_task' && act.taskId && act.dateKey) {
+        const target = tasks.find((t) => t.id === act.taskId);
+        if (target) {
+          if (isCloudMode && user) {
+            await updateCloudTaskDetails(user.uid, target.id, {
+              scheduledDate: act.dateKey,
+              ...(act.timeSlotLabel ? { timeSlotLabel: act.timeSlotLabel } : {}),
+              ...(act.reason ? { placementReason: act.reason } : {}),
+            });
+          } else {
+            commitLocalSnapshot((prev) => ({
+              ...prev,
+              tasks: prev.tasks.map((t) =>
+                t.id === target.id
+                  ? {
+                      ...t,
+                      scheduledDate: act.dateKey!,
+                      ...(act.timeSlotLabel ? { timeSlotLabel: act.timeSlotLabel } : {}),
+                      ...(act.reason ? { placementReason: act.reason } : {}),
+                    }
+                  : t
+              ),
+            }));
+          }
+          appliedCount += 1;
+        }
+      } else if (act.type === 'shrink_task' && act.taskId) {
+        const target = tasks.find((t) => t.id === act.taskId);
+        if (target) {
+          const nextTitle = act.title || target.title;
+          const nextDiff: TaskDifficulty = act.difficulty ?? 'E';
+          if (isCloudMode && user) {
+            await updateCloudTaskDetails(user.uid, target.id, {
+              title: nextTitle,
+              difficulty: nextDiff,
+              ...(act.minutes ? { estimatedMinutes: act.minutes } : {}),
+              ...(act.reason ? { placementReason: act.reason } : {}),
+            });
+          } else {
+            commitLocalSnapshot((prev) => ({
+              ...prev,
+              tasks: prev.tasks.map((t) =>
+                t.id === target.id
+                  ? {
+                      ...t,
+                      title: nextTitle,
+                      difficulty: nextDiff,
+                      ...(act.minutes ? { estimatedMinutes: act.minutes } : {}),
+                      ...(act.reason ? { placementReason: act.reason } : {}),
+                    }
+                  : t
+              ),
+            }));
+          }
+          appliedCount += 1;
+        }
+      } else if (
+        act.type === 'split_task' &&
+        act.taskId &&
+        act.splitParts &&
+        act.splitParts.length >= 2
+      ) {
+        const target = tasks.find((t) => t.id === act.taskId);
+        if (target) {
+          const parentGoal = goals.find((g) => g.id === target.goalId);
+          const [first, ...rest] = act.splitParts;
+          if (isCloudMode && user) {
+            await splitCloudTask(
+              user.uid,
+              target,
+              {
+                title: first.title,
+                difficulty: first.difficulty,
+                scheduledDate: first.dateKey,
+              },
+              rest.map((r) => ({
+                title: r.title,
+                difficulty: r.difficulty,
+                scheduledDate: r.dateKey,
+              })),
+              parentGoal
+            );
+          } else {
+            const extraTasks: DailyTask[] = rest.map((r) => ({
+              ...target,
+              id: makeId('task'),
+              title: r.title,
+              difficulty: r.difficulty,
+              scheduledDate: r.dateKey,
+              completed: false,
+            }));
+            commitLocalSnapshot((prev) => ({
+              ...prev,
+              tasks: [
+                ...extraTasks,
+                ...prev.tasks.map((t) =>
+                  t.id === target.id
+                    ? {
+                        ...t,
+                        title: first.title,
+                        difficulty: first.difficulty,
+                        scheduledDate: first.dateKey,
+                      }
+                    : t
+                ),
+              ],
+            }));
+          }
+          appliedCount += 1;
+        }
+      } else if (act.type === 'delete_task' && act.taskId) {
+        const target = tasks.find((t) => t.id === act.taskId);
+        if (target) {
+          if (isCloudMode && user) {
+            await deleteCloudTask(user.uid, target.id);
+          } else {
+            commitLocalSnapshot((prev) => ({
+              ...prev,
+              tasks: prev.tasks.filter((t) => t.id !== target.id),
+            }));
+          }
+          appliedCount += 1;
+        }
+      } else if (act.type === 'create_habit' && act.title) {
+        const cadence = act.cadence ?? 'daily';
+        const scheduleMode: HabitScheduleMode =
+          cadence === 'weekdays' ? 'weekdays' : cadence === 'weekends' ? 'custom' : 'daily';
+        const customDays =
+          cadence === 'weekends'
+            ? [0, 6]
+            : cadence === 'weekdays'
+              ? [1, 2, 3, 4, 5]
+              : [0, 1, 2, 3, 4, 5, 6];
+        const newHabit: RecurringHabit = {
+          id: makeId('habit'),
+          title: act.title,
+          questType: 'side',
+          goalId: 'side_quest',
+          difficulty: act.difficulty ?? 'E',
+          primaryStat: inferPrimaryStat(act.title, act.category || 'Habit', 'side'),
+          estimatedMinutes: act.minutes ?? 15,
+          scheduleMode,
+          customDays,
+          shiftPolicy: act.shiftPolicy ?? 'always',
+          timeOfDay: (act.timeOfDay as HabitTimeOfDay) ?? 'anytime',
+          paused: false,
+          createdAt: new Date().toISOString(),
+        };
+        await handleSaveHabit(newHabit);
+        appliedCount += 1;
+      } else if (act.type === 'update_habit' && act.habitId) {
+        const existing = habits.find((h) => h.id === act.habitId);
+        if (existing) {
+          const updatedHabit: RecurringHabit = {
+            ...existing,
+            ...(act.title ? { title: act.title } : {}),
+            ...(act.difficulty ? { difficulty: act.difficulty } : {}),
+            ...(act.shiftPolicy ? { shiftPolicy: act.shiftPolicy } : {}),
+            ...(act.timeOfDay ? { timeOfDay: act.timeOfDay as HabitTimeOfDay } : {}),
+            ...(typeof act.paused === 'boolean' ? { paused: act.paused } : {}),
+          };
+          await handleSaveHabit(updatedHabit);
+          appliedCount += 1;
+        }
+      } else if (act.type === 'paint_shift' && act.dateKey && act.shiftType) {
+        shiftUpdates[act.dateKey] = mapCaptureShiftType(act.shiftType);
+        changedMonthKeys.add(act.dateKey.slice(0, 7));
+        appliedCount += 1;
+      } else if (act.type === 'create_goal' && act.title) {
+        const days = act.targetDays ?? 30;
+        const mins = act.minutes ?? 30;
+        await handleSaveGoal(
+          {
+            title: act.title,
+            category: mapCaptureGoalCategory(act.category || 'Skill'),
+            targetDays: days,
+          },
+          [
+            {
+              title: `${act.title} — Day 1 starter (${mins}m)`,
+              difficulty: mins <= 20 ? 'E' : mins <= 40 ? 'D' : 'C',
+              dayOffset: 0,
+              estimatedMinutes: mins,
+            },
+          ]
+        );
+        appliedCount += 1;
+      } else if (act.type === 'create_partner_task' && act.title && isPaired && partnership && user) {
+        await createSharedPartnerItem(partnership, user.uid, {
+          kind: 'shared_quest',
+          title: act.title,
+          difficulty: act.difficulty ?? 'D',
+          primaryStat: inferPrimaryStat(act.title, 'Shared Quest', 'side'),
+          scheduledDate: act.dateKey || todayKey,
+        });
+        appliedCount += 1;
+      }
+    }
+
+    if (Object.keys(shiftUpdates).length > 0) {
+      await handleSaveRota(
+        { ...rota, entries: { ...rota.entries, ...shiftUpdates } },
+        Array.from(changedMonthKeys),
+        false
+      );
+    }
+
+    if (appliedCount > 0) {
+      showToast(
+        'Co-Pilot Applied',
+        `Updated ${appliedCount} ${appliedCount === 1 ? 'item' : 'items'} in your plan.`,
+        'info'
+      );
+    }
+    return appliedCount;
+  };
+
+  const handleGenerateDailyPlan = async () => {
+    if (dailyPlanLoading) return;
+    const pending = tasks.filter(
+      (t) => !t.completed && !t.isRecoveryQuest && t.scheduledDate <= todayKey
+    );
+    if (pending.length === 0) {
+      showToast('All Clear', 'No pending quests left to schedule today.', 'info');
+      return;
+    }
+    setDailyPlanLoading(true);
     try {
-      const context = buildCompactAIContext({ profile, goals, tasks });
-      const res = await callClientSystemAI<PenaltyTaskResultPayload>({
-        task: 'penalty_task',
-        context,
+      const todayAvail = computeDayAvailability({ dateKey: todayKey, rota });
+      const todayDef = resolveShiftDef(rota.settings, todayAvail.shiftType);
+      const goalTitleMap = new Map(goals.map((g) => [g.id, g.title]));
+      const habitMap = new Map(habits.map((h) => [h.id, h]));
+
+      const res = await requestDailyPlan({
+        todayKey,
+        todayShiftLabel: todayDef.label,
+        todayFreeMinutes: todayAvail.remainingMinutes,
+        sleepStart: rota.settings.sleepStart || '23:00',
+        sleepEnd: rota.settings.sleepEnd || '07:00',
+        pendingTasks: pending.slice(0, 25).map((t) => ({
+          id: t.id,
+          title: t.title,
+          difficulty: t.difficulty,
+          minutes: t.estimatedMinutes ?? 30,
+          isHabit: Boolean(t.habitId),
+          timeOfDay: t.habitId ? habitMap.get(t.habitId)?.timeOfDay : undefined,
+          goalTitle: t.goalId ? goalTitleMap.get(t.goalId) : undefined,
+        })),
+        upcomingDays: upcomingDays14.slice(1, 8),
         uid: user?.uid,
       });
-      syncAfterAIResponse(res);
 
-      if (profile.penalty?.mode === 'dimension') {
-        const nextProfile: CloudHunterProfile = {
-          ...profile,
-          penalty: {
-            ...profile.penalty,
-            dimensionSystemTask: res.data,
-          },
-        };
-        if (isCloudMode && user) {
-          await updateCloudProgression(user.uid, nextProfile);
-        } else {
-          commitLocalSnapshot((prev) => ({ ...prev, profile: nextProfile }));
-        }
+      setAiQuota((prev) => ({
+        ...prev,
+        quotaUsed: res.quotaUsed,
+        quotaRemaining: res.quotaRemaining,
+        dailyLimit: res.dailyLimit,
+      }));
+      setDailyPlan(res.data);
+      setDailyPlanApplied(false);
+      try {
+        localStorage.setItem(
+          'arise_today_ai_plan_v1',
+          JSON.stringify({ date: todayKey, plan: res.data })
+        );
+      } catch {
+        // ignore storage errors
       }
-      return res.data;
     } catch (err) {
-      throw handleAIErrorState(err);
+      showToast(
+        'Daily Planner Unavailable',
+        err instanceof Error ? err.message : 'Unable to plan today right now.',
+        'penalty'
+      );
     } finally {
-      setAiInFlight(false);
+      setDailyPlanLoading(false);
+    }
+  };
+
+  const handleApplyDailyPlan = async () => {
+    if (!dailyPlan) return;
+    const slotUpdates: Array<{
+      taskId: string;
+      scheduledDate: string;
+      timeSlotLabel?: string;
+      placementReason?: string;
+    }> = [];
+
+    for (const block of dailyPlan.blocks) {
+      const task = tasks.find((t) => t.id === block.taskId);
+      if (task) {
+        slotUpdates.push({
+          taskId: task.id,
+          scheduledDate: todayKey,
+          timeSlotLabel: block.timeSlotLabel,
+          placementReason: block.reason,
+        });
+      }
+    }
+    for (const def of dailyPlan.deferrals) {
+      const task = tasks.find((t) => t.id === def.taskId);
+      if (task) {
+        slotUpdates.push({
+          taskId: task.id,
+          scheduledDate: def.newDateKey,
+          placementReason: def.reason,
+        });
+      }
+    }
+
+    if (slotUpdates.length === 0) return;
+
+    if (isCloudMode && user) {
+      await rescheduleCloudTasksWithSlots(user.uid, slotUpdates);
+    } else {
+      const map = new Map(slotUpdates.map((u) => [u.taskId, u]));
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) => {
+          const u = map.get(t.id);
+          return u
+            ? {
+                ...t,
+                scheduledDate: u.scheduledDate,
+                ...(u.timeSlotLabel ? { timeSlotLabel: u.timeSlotLabel } : {}),
+                ...(u.placementReason ? { placementReason: u.placementReason } : {}),
+              }
+            : t;
+        }),
+      }));
+    }
+
+    setDailyPlanApplied(true);
+    showToast(
+      'Daily Plan Applied',
+      `Scheduled ${dailyPlan.blocks.length} blocks${dailyPlan.deferrals.length > 0 ? ` and deferred ${dailyPlan.deferrals.length}` : ''}.`,
+      'info'
+    );
+  };
+
+  const handleApplyAutoScheduleMoves = async (moves: AutoScheduleMove[]) => {
+    const updates = moves.map((m) => ({
+      taskId: m.taskId,
+      scheduledDate: m.toDate,
+      timeSlotLabel: m.timeSlotLabel,
+      placementReason: m.reason,
+    }));
+    if (updates.length === 0) return;
+
+    if (isCloudMode && user) {
+      await rescheduleCloudTasksWithSlots(user.uid, updates);
+    } else {
+      const map = new Map(updates.map((u) => [u.taskId, u]));
+      commitLocalSnapshot((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) => {
+          const u = map.get(t.id);
+          return u
+            ? {
+                ...t,
+                scheduledDate: u.scheduledDate,
+                timeSlotLabel: u.timeSlotLabel,
+                placementReason: u.placementReason,
+              }
+            : t;
+        }),
+      }));
+    }
+
+    showToast(
+      'Schedule Optimized',
+      `Updated ${updates.length} upcoming ${updates.length === 1 ? 'quest' : 'quests'} around your shifts.`,
+      'info'
+    );
+  };
+
+  const handleRefreshCoachInsights = async () => {
+    if (coachLoading) return;
+    setCoachLoading(true);
+    try {
+      const historyEntries = Object.entries(profile.dailyHistory || {})
+        .sort(([a], [b]) => a.localeCompare(b))
+        .slice(-14);
+      let completed14 = 0;
+      let total14 = 0;
+      for (const [, entry] of historyEntries) {
+        completed14 += entry.completed ?? 0;
+        total14 += entry.total ?? 0;
+      }
+      const completionRate14d = total14 > 0 ? Math.round((completed14 / total14) * 100) : 100;
+      const missedCount14d = Math.max(0, total14 - completed14);
+      const sevenDaysAgo = addDaysToDateKey(todayKey, -7);
+
+      const habitPayload = habits.slice(0, 18).map((h) => {
+        const done7 = tasks.filter(
+          (t) => t.habitId === h.id && t.completed && t.scheduledDate >= sevenDaysAgo
+        ).length;
+        const missed7 = Math.max(0, 7 - done7);
+        return {
+          id: h.id,
+          title: h.title,
+          difficulty: h.difficulty,
+          shiftPolicy: h.shiftPolicy,
+          timeOfDay: h.timeOfDay,
+          completed7d: done7,
+          missed7d: h.paused ? 0 : missed7,
+          paused: h.paused,
+        };
+      });
+
+      const overdueTasks = tasks
+        .filter((t) => !t.completed && !t.isRecoveryQuest && t.scheduledDate < todayKey)
+        .slice(0, 12)
+        .map((t) => ({
+          id: t.id,
+          title: t.title,
+          scheduledDate: t.scheduledDate,
+          difficulty: t.difficulty,
+        }));
+
+      const upcomingCallDays = upcomingDays14
+        .filter((d) => {
+          const st = rota.entries[d.dateKey];
+          return st === 'call_24h' || st === 'night' || st === 'post_call';
+        })
+        .map((d) => `${d.dateKey} (${d.shiftLabel})`);
+
+      const res = await requestCoachInsights({
+        todayKey,
+        completionRate14d,
+        streak: profile.currentStreak,
+        missedCount14d,
+        habits: habitPayload,
+        overdueTasks,
+        upcomingCallDays,
+        uid: user?.uid,
+      });
+
+      setAiQuota((prev) => ({
+        ...prev,
+        quotaUsed: res.quotaUsed,
+        quotaRemaining: res.quotaRemaining,
+        dailyLimit: res.dailyLimit,
+      }));
+      setCoachInsights(res.data.insights);
+      try {
+        localStorage.setItem(
+          'arise_coach_insights_v1',
+          JSON.stringify({ date: todayKey, insights: res.data.insights })
+        );
+      } catch {
+        // ignore storage errors
+      }
+    } catch (err) {
+      showToast(
+        'Coach Unavailable',
+        err instanceof Error ? err.message : 'Unable to analyze habits right now.',
+        'penalty'
+      );
+    } finally {
+      setCoachLoading(false);
+    }
+  };
+
+  const handleApplyCoachInsight = async (insight: CoachInsightItem) => {
+    if (!insight.fixAction) return;
+    const count = await handleExecuteCoPilotActions([insight.fixAction]);
+    if (count > 0) {
+      setAppliedCoachInsightIds((prev) =>
+        prev.includes(insight.id) ? prev : [...prev, insight.id]
+      );
+    }
+  };
+
+  const isDay1Starter = profile.tasksCompleted < 3 && goals.length <= 1;
+  const effectiveSimpleDayView = simpleDayViewPref ?? isDay1Starter;
+  const handleToggleSimpleDayView = () => {
+    const next = !effectiveSimpleDayView;
+    setSimpleDayViewPref(next);
+    try {
+      localStorage.setItem(SIMPLE_DAY_VIEW_KEY, String(next));
+    } catch {
+      // ignore storage errors
     }
   };
 
@@ -4534,6 +5586,8 @@ export default function App() {
           onToggleAutoCollapse={toggleSidebarAutoCollapse}
           onExpandedChange={setSidebarExpanded}
           mobileNavStyle={mobileNavStyle}
+          floatingOpen={mobileNavOpen}
+          onFloatingOpenChange={setMobileNavOpen}
           mobileTopBarRight={
             <MissedQuestRingIndicator
               variant="mobile-header"
@@ -4577,384 +5631,456 @@ export default function App() {
                 }
               }}
             >
-              {activeTab === 'hunter' && (
-                <motion.div
-                  key="tab-hunter"
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0, transition: tabEnterTransition }}
-                  exit={{ opacity: 0, y: -6, transition: tabExitTransition }}
-                  className="max-w-[1360px] mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-8 space-y-4 sm:space-y-6"
-                >
-                  <HunterCommandBanner
-                    profile={profile}
-                    aiInFlight={aiInFlight}
-                    aiQuotaReached={aiQuotaReached}
-                    onRequestBriefing={handleRequestBriefing}
-                    onOpenNewGoal={() => setPlannerOpen(true)}
-                    onOpenShare={() => setShareOpen(true)}
-                  />
-
-                  {(systemBriefing || briefingError) && (
-                    <div
-                      className={`rounded-2xl border px-4 py-3.5 flex items-start justify-between gap-3 text-sm ${
-                        briefingError
-                          ? 'border-rose-500/40 bg-rose-950/30 text-rose-100'
-                          : 'border-sky-400/35 bg-sky-950/25 text-sky-50'
-                      }`}
-                    >
-                      <div className="space-y-1 leading-relaxed">
-                        <p>{briefingError || systemBriefing?.message}</p>
-                        {systemBriefing?.focusQuestTitle && !briefingError && (
-                          <p className="text-violet-300">
-                            Target Quest:{' '}
-                            <span className="text-slate-100">{systemBriefing.focusQuestTitle}</span>
-                          </p>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        aria-label="Dismiss System directive"
-                        onClick={() => {
-                          setSystemBriefing(null);
-                          setBriefingError(null);
-                        }}
-                        className="min-w-[40px] min-h-[40px] -m-1.5 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-100 shrink-0 cursor-pointer"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
-                    <div className="lg:col-span-7 space-y-4 sm:space-y-5">
-                      <HunterTopQuestsCard
-                        profile={profile}
-                        goals={goals}
-                        pendingTasks={todayPendingTasks}
-                        completedCount={todayCompletedCount}
-                        getTaskQuestType={getTaskQuestType}
-                        onCompleteTask={handleCompleteTask}
-                        onMarkTaskMissed={handleMarkTaskMissed}
-                        onOpenQuestsTab={() => {
-                          setSelectedDate(todayKey);
-                          setActiveTab('quests');
-                        }}
-                      />
-
-                      <WeeklyBossCard
-                        bossState={weeklyBossState}
-                        onClaimReward={handleClaimWeeklyBossReward}
-                      />
-
-                      {isPaired && partnerName && (
-                        <DuoBossCard
-                          partnerName={partnerName}
-                          selfName={profile.displayName}
-                          selfDamage={weeklyBossState.damageDealt}
-                          partnerStreak={partnerMember?.currentStreak ?? 0}
-                          selfStreak={profile.currentStreak}
-                          sharedCompletedCount={
-                            sharedItems.filter(
-                              (i) => user?.uid && i.memberProgress?.[user.uid]?.completed
-                            ).length
-                          }
-                          sharedTotalCount={sharedItems.length}
-                          onOpenPartnerHub={() => setActiveTab('partner')}
-                        />
-                      )}
-                    </div>
-
-                    <div className="lg:col-span-5 space-y-4 sm:space-y-5">
-                      <DailyProgressPanel
-                        completedCount={todayCompletedCount}
-                        totalCount={todayAllTasks.length}
-                        mainPendingCount={todayMainPending.length}
-                        sidePendingCount={todaySidePending.length}
-                        profile={profile}
-                        todayAvailability={todayAvailability}
-                        rotaSettings={rota.settings}
-                        activeHabitsCount={activeHabitsCount}
-                        onOpenCalendar={() => setActiveTab('calendar')}
-                        onOpenHabits={() => setActiveTab('habits')}
-                      />
-
-                      <WeeklyActivityCard
-                        profile={profile}
-                        tasks={tasks}
-                        todayKey={todayKey}
-                      />
-                    </div>
-                  </div>
-
-                  <CompactAttributesSummary
-                    profile={profile}
-                    pulsedStat={pulsedStat}
-                    onOpenFullBreakdown={() => setActiveTab('profile')}
-                  />
-                </motion.div>
-              )}
-
-        {/* TAB 1: DAILY QUESTS */}
-        {activeTab === 'quests' && (
-          <motion.section
-            key="tab-quests"
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0, transition: tabEnterTransition }}
-            exit={{ opacity: 0, y: -6, transition: tabExitTransition }}
-            className="max-w-[1360px] mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-8 space-y-4 sm:space-y-6"
-          >
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-              <div>
-                <h1 className="font-display text-2xl font-bold text-slate-50 tracking-tight">
-                  Quests
-                </h1>
-                <p className="text-sm text-slate-400 mt-0.5">
-                  Daily Main and Side Quests across your active week.
-                </p>
-              </div>
-              {(() => {
+              {/* TAB 1: CLEAN PHONE-FIRST TODAY HUB (Compact XP Strip + AI Daily Plan + Quests/Habits) */}
+              {activeTab === 'today' && (() => {
+                const levelProg = getLevelProgress(profile.totalXp);
+                const rankInfo = getRankFromXp(profile.totalXp);
                 const selectedAvail = computeDayAvailability({ dateKey: selectedDate, rota });
                 const shiftDef = resolveShiftDef(rota.settings, selectedAvail.shiftType);
-                const shiftAccent = getShiftAccentStyles(shiftDef.color);
+                const activeCoachNudge =
+                  dismissedCoachDate === todayKey
+                    ? null
+                    : coachInsights.find((ins) => !appliedCoachInsightIds.includes(ins.id)) ?? null;
+
                 return (
-                  <div className="text-xs tabular-nums text-slate-300 flex items-center gap-2">
-                    {!shiftDef.isUnknown && shiftDef.icon && shiftDef.icon !== 'none' ? (
-                      <span
-                        className="w-5 h-5 rounded-md flex items-center justify-center shrink-0"
-                        style={shiftAccent.pillStyle}
-                      >
-                        <ShiftIcon iconId={shiftDef.icon} className="w-3 h-3" />
-                      </span>
-                    ) : (
-                      <>
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={shiftAccent.dotStyle}
-                          aria-hidden="true"
-                        />
-                        <CalendarDays className="w-3.5 h-3.5 text-sky-400" />
-                      </>
-                    )}
-                    <span className="font-semibold text-slate-200">{shiftDef.label}</span>
-                  </div>
-                );
-              })()}
-            </div>
+                  <motion.div
+                    key="tab-today"
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0, transition: tabEnterTransition }}
+                    exit={{ opacity: 0, y: -6, transition: tabExitTransition }}
+                    className="max-w-[1320px] mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-36 md:pb-24 space-y-4"
+                  >
+                    {/* Compact Today Header */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <h1 className="font-display text-2xl font-bold text-slate-50 tracking-tight leading-tight">
+                          Today
+                        </h1>
+                        <p className="text-xs text-slate-400 truncate mt-0.5 tabular-nums">
+                          {shiftDef.isUnknown
+                            ? `${todayCompletedCount}/${todayAllTasks.length} completed · ${profile.currentStreak}d streak`
+                            : `${shiftDef.label} · ${Math.round((selectedAvail.remainingMinutes / 60) * 10) / 10}h free`}
+                        </p>
+                      </div>
 
-            {(systemBriefing || briefingError) && (
-              <div
-                className={`rounded-2xl border px-4 py-3.5 flex items-start justify-between gap-3 text-sm ${
-                  briefingError
-                    ? 'border-rose-500/40 bg-rose-950/30 text-rose-100'
-                    : 'border-sky-400/35 bg-sky-950/25 text-sky-50'
-                }`}
-              >
-                <div className="space-y-1 leading-relaxed">
-                  <p>{briefingError || systemBriefing?.message}</p>
-                  {systemBriefing?.focusQuestTitle && !briefingError && (
-                    <p className="text-violet-300">
-                      Target Quest: <span className="text-slate-100">{systemBriefing.focusQuestTitle}</span>
-                    </p>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  aria-label="Dismiss System directive"
-                  onClick={() => {
-                    setSystemBriefing(null);
-                    setBriefingError(null);
-                  }}
-                  className="min-w-[40px] min-h-[40px] -m-1.5 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-100 shrink-0 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            )}
-
-            {evaluations
-              .filter(
-                (ev) => ev.generatedDate === todayKey && !dismissedEvalIds.includes(ev.id)
-              )
-              .map((ev) =>
-                ev.type === 'monthly' ? (
-                  <MonthlyStatusWindowCard
-                    key={ev.id}
-                    record={ev}
-                    onAcceptBossQuest={handleAcceptEvaluationBossQuest}
-                    onDismiss={() => setDismissedEvalIds((prev) => [...prev, ev.id])}
-                  />
-                ) : (
-                  <WeeklyEvaluationCard
-                    key={ev.id}
-                    record={ev}
-                    onAcceptBossQuest={handleAcceptEvaluationBossQuest}
-                    onDismiss={() => setDismissedEvalIds((prev) => [...prev, ev.id])}
-                  />
-                )
-              )}
-
-            {/* Horizontal 7-Day Window Scroller */}
-            <div className="space-y-2.5">
-              {(maxQuestWeekOffset > 0 || activeQuestWeekOffset > 0 || selectedDate !== todayKey) && (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-                  <div className="flex items-center gap-2 font-mono tabular-nums">
-                    <span className="text-slate-300">
-                      Week {activeQuestWeekOffset + 1} of {maxQuestWeekOffset + 1}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      {dateTabs[0]?.monthShort} {dateTabs[0]?.dayNum} – {dateTabs[6]?.monthShort}{' '}
-                      {dateTabs[6]?.dayNum}
-                    </span>
-                    {(activeQuestWeekOffset > 0 || selectedDate !== todayKey) && (
-                      <>
-                        <span aria-hidden="true">·</span>
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          onClick={() => {
-                            setQuestWeekOffset(0);
-                            setSelectedDate(todayKey);
-                          }}
-                          className="min-h-[36px] px-1.5 inline-flex items-center text-sky-300 hover:text-sky-200 underline underline-offset-2 cursor-pointer"
+                          onClick={() => void handleGenerateDailyPlan()}
+                          disabled={dailyPlanLoading}
+                          className="min-h-[40px] px-3 rounded-xl border border-sky-400/40 bg-sky-500/12 hover:bg-sky-500/20 disabled:opacity-50 text-sky-100 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                         >
-                          Jump to Today
+                          {dailyPlanLoading ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                          ) : (
+                            <CalendarClock className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                          )}
+                          <span>{dailyPlanLoading ? 'Planning...' : 'Plan Today'}</span>
                         </button>
-                      </>
-                    )}
-                  </div>
 
-                  {maxQuestWeekOffset > 0 && (
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        aria-label="Previous 7 days"
-                        disabled={activeQuestWeekOffset <= 0}
-                        onClick={() => {
-                          const nextWeek = Math.max(0, activeQuestWeekOffset - 1);
-                          setQuestWeekOffset(nextWeek);
-                          const d = new Date();
-                          d.setDate(d.getDate() + nextWeek * 7);
-                          setSelectedDate(getLocalDateKey(d));
-                        }}
-                        className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-lg border border-slate-800 bg-[#080f1f] text-slate-300 hover:border-sky-400/40 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
-                      >
-                        <ChevronLeft className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Next 7 days"
-                        disabled={activeQuestWeekOffset >= maxQuestWeekOffset}
-                        onClick={() => {
-                          const nextWeek = Math.min(maxQuestWeekOffset, activeQuestWeekOffset + 1);
-                          setQuestWeekOffset(nextWeek);
-                          const d = new Date();
-                          d.setDate(d.getDate() + nextWeek * 7);
-                          setSelectedDate(getLocalDateKey(d));
-                        }}
-                        className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-lg border border-slate-800 bg-[#080f1f] text-slate-300 hover:border-sky-400/40 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
-                      >
-                        <ChevronRight className="w-4 h-4" />
-                      </button>
+                        {todayPendingTasks.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setLightenDayOpen(true)}
+                            title="Lighten today for tired or post-call days"
+                            className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                              todayAvailability.isPostCall ||
+                              todayAvailability.shiftType === 'call_24h' ||
+                              todayAvailability.shiftType === 'night'
+                                ? 'border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/22'
+                                : 'border-slate-800 bg-slate-900/80 text-slate-200 hover:border-sky-400/45'
+                            }`}
+                          >
+                            <Feather className="w-3.5 h-3.5 shrink-0" />
+                            <span className="hidden sm:inline">Lighten</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  )}
-                </div>
-              )}
 
-              <div className="flex items-center gap-2 overflow-x-auto pb-1 ios-scroll-strip">
-                {dateTabs.map((dt) => {
-                  const active = selectedDate === dt.key;
-                  const count = tasks.filter(
-                    (t) => t.scheduledDate === dt.key && !t.completed
-                  ).length;
-                  return (
-                    <motion.button
-                      key={dt.key}
+                    {/* Single Compact XP & Streak Strip (taps through to Profile Status) */}
+                    <button
                       type="button"
-                      whileTap={{ scale: 0.96 }}
-                      onClick={() => setSelectedDate(dt.key)}
-                      className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-medium transition-all whitespace-nowrap shrink-0 snap-start cursor-pointer flex items-center gap-2 ${
-                        active
-                          ? 'system-btn-primary font-semibold'
-                          : 'border border-slate-800/90 bg-[#080f1f]/90 text-slate-300 hover:border-sky-400/40'
-                      }`}
+                      onClick={() => {
+                        setProfileHubTab('status');
+                        setActiveTab('profile');
+                      }}
+                      className="w-full text-left rounded-xl border border-slate-800/85 bg-[#080e1c] hover:border-sky-400/35 px-3.5 py-2.5 transition-colors cursor-pointer space-y-2"
                     >
-                      <span>
-                        {dt.dayShort}{' '}
-                        {dt.isToday
-                          ? ''
-                          : activeQuestWeekOffset > 0
-                            ? `${dt.monthShort} ${dt.dayNum}`
-                            : dt.dayNum}
-                      </span>
-                      {count > 0 && (
-                        <span
-                          className={`font-mono tabular-nums ${
-                            active ? 'text-slate-950 font-bold' : 'text-sky-300'
-                          }`}
-                        >
-                          {count}
-                        </span>
-                      )}
-                    </motion.button>
-                  );
-                })}
-              </div>
-            </div>
+                      <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="font-mono font-bold text-sky-300">
+                            Lv. {levelProg.level}
+                          </span>
+                          <span className="text-slate-600" aria-hidden="true">·</span>
+                          <span className="font-medium text-slate-200 truncate">
+                            {rankInfo.rank}-Rank
+                          </span>
+                          <span className="text-slate-600" aria-hidden="true">·</span>
+                          <span className="inline-flex items-center gap-1 text-amber-300 font-mono">
+                            <Flame className="w-3 h-3" />
+                            {profile.currentStreak}d
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 text-slate-400 shrink-0">
+                          <span className="font-mono text-[11px]">
+                            {todayCompletedCount}/{todayAllTasks.length} done
+                          </span>
+                          <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
+                        </div>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-sky-400 to-violet-400 transition-all duration-300"
+                          style={{ width: `${Math.min(100, Math.max(4, levelProg.progressPercent))}%` }}
+                        />
+                      </div>
+                    </button>
 
-            <QuestBoardSection
-              layoutIdPrefix="quests"
-              profile={profile}
-              goals={goals}
-              pendingMainQuests={pendingMainQuests}
-              pendingSideQuests={pendingSideQuests}
-              completedTasks={completedSelectedTasks}
-              selectedDate={selectedDate}
-              todayKey={todayKey}
-              addQuestOpen={addQuestOpen}
-              onToggleAddQuest={() => setAddQuestOpen((prev) => !prev)}
-              quickQuestType={quickQuestType}
-              onChangeQuickQuestType={setQuickQuestType}
-              quickTaskTitle={quickTaskTitle}
-              onChangeQuickTaskTitle={setQuickTaskTitle}
-              quickTaskGoalId={quickTaskGoalId}
-              onChangeQuickTaskGoalId={setQuickTaskGoalId}
-              quickTaskDifficulty={quickTaskDifficulty}
-              onChangeQuickTaskDifficulty={setQuickTaskDifficulty}
-              quickTaskStat={quickTaskStat}
-              onChangeQuickTaskStat={setQuickTaskStat}
-              onSubmitQuickAdd={(e) => void handleQuickAddTask(e, selectedDate)}
-              onCompleteTask={handleCompleteTask}
-              onTogglePinTask={(t) => void handleTogglePinTask(t)}
-              onOpenSplitTask={(t) => setSplitTargetTask(t)}
-              onMarkTaskMissed={handleMarkTaskMissed}
-              onRescheduleTomorrow={(task) => {
-                if (!user) return;
-                const [y, m, d] = todayKey.split('-').map(Number);
-                const next = new Date(y, (m || 1) - 1, (d || 1) + 1);
-                const tomorrowKey = getLocalDateKey(next);
-                void rescheduleCloudTasks(user.uid, [{ taskId: task.id, scheduledDate: tomorrowKey }]);
-                showToast('Rescheduled', `Moved "${task.title}" to tomorrow.`, 'info');
-              }}
-              onDeleteTask={handleDeleteTask}
-              onOpenPlanner={() => setPlannerOpen(true)}
-              getTaskQuestType={getTaskQuestType}
-              isPaired={isPaired}
-              partnerName={partnerName}
-              currentUid={user?.uid ?? null}
-              partnerUid={partnerUid}
-              quickQuestScope={quickQuestScope}
-              onChangeQuickQuestScope={setQuickQuestScope}
-              sharedQuestsForDate={sharedItems.filter(
-                (item) =>
-                  (item.kind === 'shared_quest' ||
-                    (item.kind === 'assigned_quest' && item.assigneeUid === user?.uid)) &&
-                  (!item.scheduledDate || item.scheduledDate === selectedDate)
-              )}
-              onCompleteSharedQuest={(item) => void handleCompleteSharedQuest(item)}
-              onDeleteSharedQuest={(itemId) => void handleDeleteSharedPartnerItem(itemId)}
-            />
-          </motion.section>
-        )}
+                    {/* Optional Single Subtle Proactive AI Coach Nudge */}
+                    {activeCoachNudge && (
+                      <div className="rounded-xl border border-violet-500/30 bg-violet-500/8 px-3.5 py-3 flex items-start justify-between gap-3">
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-violet-200">
+                            <Sparkles className="w-3.5 h-3.5 text-violet-300 shrink-0" />
+                            <span className="truncate">{activeCoachNudge.title}</span>
+                          </div>
+                          <p className="text-xs text-slate-300 leading-snug">
+                            {activeCoachNudge.observation}
+                          </p>
+                          <div className="flex items-center gap-2 pt-1">
+                            {activeCoachNudge.fixAction ? (
+                              <button
+                                type="button"
+                                onClick={() => void handleApplyCoachInsight(activeCoachNudge)}
+                                className="min-h-[34px] px-3 rounded-lg bg-violet-400 hover:bg-violet-300 text-slate-950 text-xs font-semibold transition-colors cursor-pointer"
+                              >
+                                {activeCoachNudge.fixAction.label || 'Apply Fix'}
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCoPilotInitialMode('coach');
+                                setCoPilotOpen(true);
+                              }}
+                              className="min-h-[34px] px-2.5 rounded-lg text-xs font-medium text-violet-200 hover:text-white transition-colors cursor-pointer"
+                            >
+                              View Coach
+                            </button>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label="Dismiss coach nudge"
+                          onClick={() => {
+                            setDismissedCoachDate(todayKey);
+                            try {
+                              localStorage.setItem('arise_coach_nudge_dismissed_v1', todayKey);
+                            } catch {
+                              // ignore
+                            }
+                          }}
+                          className="min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-100 shrink-0 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Mobile AI Daily Plan Card (when generated) */}
+                    {dailyPlan && (
+                      <div className="lg:hidden">
+                        <TodayAiPlanCard
+                          plan={dailyPlan}
+                          tasks={tasks}
+                          applied={dailyPlanApplied}
+                          loading={dailyPlanLoading}
+                          onApplyPlan={handleApplyDailyPlan}
+                          onRegenerate={handleGenerateDailyPlan}
+                          onDismiss={() => {
+                            setDailyPlan(null);
+                            try {
+                              localStorage.removeItem('arise_today_ai_plan_v1');
+                            } catch {
+                              // ignore
+                            }
+                          }}
+                        />
+                      </div>
+                    )}
+
+                    {/* Main 2-Column Balanced Workspace (Desktop 8/4, Mobile pure single stack) */}
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                      <div className="lg:col-span-8 space-y-4 min-w-0">
+                        {/* Quests vs Habits Sub-Tab Switcher inside Today */}
+                        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-800/80 pb-2">
+                          <div role="tablist" aria-label="Today view mode" className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={todaySubTab === 'quests'}
+                              onClick={() => setTodaySubTab('quests')}
+                              className={`min-h-[38px] px-3.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                                todaySubTab === 'quests'
+                                  ? 'bg-sky-500/18 text-sky-100 border border-sky-400/35'
+                                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                              }`}
+                            >
+                              Quests ({pendingMainQuests.length + pendingSideQuests.length})
+                            </button>
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={todaySubTab === 'habits'}
+                              onClick={() => setTodaySubTab('habits')}
+                              className={`min-h-[38px] px-3.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                                todaySubTab === 'habits'
+                                  ? 'bg-sky-500/18 text-sky-100 border border-sky-400/35'
+                                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                              }`}
+                            >
+                              Habits ({activeHabitsCount})
+                            </button>
+                          </div>
+
+                          {todaySubTab === 'quests' && (
+                            <div className="flex items-center gap-1.5 overflow-x-auto ios-scroll-strip max-w-full">
+                              {dateTabs.map((dt) => {
+                                const active = selectedDate === dt.key;
+                                const count = tasks.filter(
+                                  (t) => t.scheduledDate === dt.key && !t.completed
+                                ).length;
+                                return (
+                                  <motion.button
+                                    key={dt.key}
+                                    type="button"
+                                    whileTap={{ scale: 0.96 }}
+                                    onClick={() => setSelectedDate(dt.key)}
+                                    className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
+                                      active
+                                        ? 'system-btn-primary font-semibold'
+                                        : 'border border-slate-800/90 bg-[#080f1f]/90 text-slate-300 hover:border-sky-400/40'
+                                    }`}
+                                  >
+                                    <span>
+                                      {dt.dayShort}{' '}
+                                      {dt.isToday
+                                        ? ''
+                                        : activeQuestWeekOffset > 0
+                                          ? `${dt.monthShort} ${dt.dayNum}`
+                                          : dt.dayNum}
+                                    </span>
+                                    {count > 0 && (
+                                      <span
+                                        className={`font-mono tabular-nums ${
+                                          active ? 'text-slate-950 font-bold' : 'text-sky-300'
+                                        }`}
+                                      >
+                                        {count}
+                                      </span>
+                                    )}
+                                  </motion.button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        {todaySubTab === 'quests' ? (
+                          <QuestBoardSection
+                            layoutIdPrefix="today-quests"
+                            hideInlineAdd
+                            profile={profile}
+                            goals={goals}
+                            pendingMainQuests={pendingMainQuests}
+                            pendingSideQuests={pendingSideQuests}
+                            completedTasks={completedSelectedTasks}
+                            selectedDate={selectedDate}
+                            todayKey={todayKey}
+                            addQuestOpen={false}
+                            onToggleAddQuest={() => setQuickAddOpen(true)}
+                            quickQuestType={quickQuestType}
+                            onChangeQuickQuestType={setQuickQuestType}
+                            quickTaskTitle={quickTaskTitle}
+                            onChangeQuickTaskTitle={setQuickTaskTitle}
+                            quickTaskGoalId={quickTaskGoalId}
+                            onChangeQuickTaskGoalId={setQuickTaskGoalId}
+                            quickTaskDifficulty={quickTaskDifficulty}
+                            onChangeQuickTaskDifficulty={setQuickTaskDifficulty}
+                            quickTaskStat={quickTaskStat}
+                            onChangeQuickTaskStat={setQuickTaskStat}
+                            onSubmitQuickAdd={(e) => void handleQuickAddTask(e, selectedDate)}
+                            onCompleteTask={handleCompleteTask}
+                            onTogglePinTask={(t) => void handleTogglePinTask(t)}
+                            onOpenSplitTask={(t) => setSplitTargetTask(t)}
+                            onMarkTaskMissed={handleMarkTaskMissed}
+                            onRescheduleTomorrow={(task) => {
+                              const tomorrowKey = addDaysToDateKey(todayKey, 1);
+                              if (isCloudMode && user) {
+                                void rescheduleCloudTasks(user.uid, [
+                                  { taskId: task.id, scheduledDate: tomorrowKey },
+                                ]);
+                              } else {
+                                commitLocalSnapshot((prev) => ({
+                                  ...prev,
+                                  tasks: prev.tasks.map((t) =>
+                                    t.id === task.id ? { ...t, scheduledDate: tomorrowKey } : t
+                                  ),
+                                }));
+                              }
+                              showToast('Rescheduled', `Moved "${task.title}" to tomorrow.`, 'info');
+                            }}
+                            onDeleteTask={handleDeleteTask}
+                            onOpenPlanner={() => setPlannerOpen(true)}
+                            getTaskQuestType={getTaskQuestType}
+                            isPaired={isPaired}
+                            partnerName={partnerName}
+                            currentUid={user?.uid ?? null}
+                            partnerUid={partnerUid}
+                            quickQuestScope={quickQuestScope}
+                            onChangeQuickQuestScope={setQuickQuestScope}
+                            sharedQuestsForDate={sharedItems.filter(
+                              (item) =>
+                                (item.kind === 'shared_quest' ||
+                                  (item.kind === 'assigned_quest' && item.assigneeUid === user?.uid)) &&
+                                (!item.scheduledDate || item.scheduledDate === selectedDate)
+                            )}
+                            onCompleteSharedQuest={(item) => void handleCompleteSharedQuest(item)}
+                            onDeleteSharedQuest={(itemId) => void handleDeleteSharedPartnerItem(itemId)}
+                          />
+                        ) : (
+                          <RecurringHabitsModal
+                            open
+                            embedded
+                            onClose={() => {}}
+                            habits={habits}
+                            tasks={tasks}
+                            goals={goals}
+                            rota={rota}
+                            selectedDate={selectedDate}
+                            todayKey={todayKey}
+                            onSaveHabit={handleSaveHabit}
+                            onDeleteHabit={handleDeleteHabit}
+                            onCompleteHabitToday={handleCompleteHabitToday}
+                            isPaired={isPaired}
+                            partnerName={partnerName}
+                            currentUid={user?.uid ?? null}
+                            partnerUid={partnerUid}
+                            sharedHabits={sharedItems.filter((item) => item.kind === 'shared_habit')}
+                            onCreateSharedHabit={handleCreateSharedHabit}
+                            onCompleteSharedHabitToday={handleCompleteSharedHabitToday}
+                            onDeleteSharedHabit={handleDeleteSharedPartnerItem}
+                          />
+                        )}
+                      </div>
+
+                      {/* Desktop Clean Right Rail: AI Daily Plan & Quick AI Workflows */}
+                      <aside className="hidden lg:block lg:col-span-4 space-y-4 sticky top-6">
+                        {dailyPlan ? (
+                          <TodayAiPlanCard
+                            plan={dailyPlan}
+                            tasks={tasks}
+                            applied={dailyPlanApplied}
+                            loading={dailyPlanLoading}
+                            onApplyPlan={handleApplyDailyPlan}
+                            onRegenerate={handleGenerateDailyPlan}
+                            onDismiss={() => {
+                              setDailyPlan(null);
+                              try {
+                                localStorage.removeItem('arise_today_ai_plan_v1');
+                              } catch {
+                                // ignore
+                              }
+                            }}
+                          />
+                        ) : (
+                          <div className="rounded-2xl border border-slate-800/90 bg-[#080e1c] p-4 space-y-3">
+                            <div className="flex items-center gap-2">
+                              <Sparkles className="w-4 h-4 text-sky-300" />
+                              <h2 className="text-sm font-semibold text-slate-100">
+                                AI Assistant
+                              </h2>
+                            </div>
+                            <p className="text-xs text-slate-400 leading-relaxed">
+                              Schedule today around your shifts, optimize the next 2 weeks, or ask Co-Pilot to edit your quests and habits.
+                            </p>
+                            <div className="space-y-2">
+                              <button
+                                type="button"
+                                onClick={() => void handleGenerateDailyPlan()}
+                                disabled={dailyPlanLoading}
+                                className="w-full min-h-[42px] px-3.5 rounded-xl bg-sky-400 hover:bg-sky-300 disabled:opacity-50 text-slate-950 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                              >
+                                {dailyPlanLoading ? (
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : (
+                                  <CalendarClock className="w-4 h-4" />
+                                )}
+                                <span>Plan Today Around Shift</span>
+                              </button>
+                              <div className="grid grid-cols-2 gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setAutoScheduleOpen(true)}
+                                  className="min-h-[40px] px-3 rounded-xl border border-violet-400/35 bg-violet-500/10 hover:bg-violet-500/18 text-violet-100 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                                >
+                                  <Wand2 className="w-3.5 h-3.5 text-violet-300" />
+                                  <span>Auto-Schedule</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCoPilotInitialMode('coach');
+                                    setCoPilotOpen(true);
+                                  }}
+                                  className="min-h-[40px] px-3 rounded-xl border border-slate-700 bg-[#0b1222] hover:border-sky-400/40 text-slate-200 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                                >
+                                  <Sparkles className="w-3.5 h-3.5 text-sky-300" />
+                                  <span>Habit Coach</span>
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Compact Next 3 Days Shift Capacity */}
+                        <div className="rounded-2xl border border-slate-800/85 bg-[#080e1c] p-4 space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <h3 className="text-xs font-semibold text-slate-200">
+                              Upcoming Capacity
+                            </h3>
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('calendar')}
+                              className="text-[11px] font-medium text-sky-300 hover:text-sky-200 cursor-pointer"
+                            >
+                              Calendar
+                            </button>
+                          </div>
+                          <div className="space-y-1.5">
+                            {upcomingDays14.slice(0, 3).map((d) => (
+                              <div
+                                key={d.dateKey}
+                                className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/75 bg-[#050912] px-3 py-2 text-xs tabular-nums"
+                              >
+                                <div className="min-w-0">
+                                  <p className="font-medium text-slate-200 truncate">
+                                    {d.dayLabel} · <span className="text-slate-400">{d.shiftLabel}</span>
+                                  </p>
+                                </div>
+                                <span className="text-[11px] font-mono text-sky-300 shrink-0">
+                                  {Math.round((d.freeMinutes / 60) * 10) / 10}h · {d.existingTaskCount}q
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </aside>
+                    </div>
+                  </motion.div>
+                );
+              })()}
 
         {/* TAB 2: DEDICATED FULL-VIEWPORT CALENDAR PAGE */}
         {activeTab === 'calendar' && (
@@ -4986,41 +6112,8 @@ export default function App() {
               tasks={tasks}
               initialFocusDateKey={selectedDate}
               onOpenDayQuests={openDayQuestsFromCalendar}
+              onOpenAutoSchedule={() => setAutoScheduleOpen(true)}
               onSaveRota={handleSaveRota}
-            />
-          </motion.section>
-        )}
-
-        {/* TAB 3: DEDICATED HABITS PAGE */}
-        {activeTab === 'habits' && (
-          <motion.section
-            key="tab-habits"
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0, transition: tabEnterTransition }}
-            exit={{ opacity: 0, y: -6, transition: tabExitTransition }}
-            className="max-w-[1360px] mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-8 space-y-4 sm:space-y-5"
-          >
-            <RecurringHabitsModal
-              open
-              embedded
-              onClose={() => {}}
-              habits={habits}
-              tasks={tasks}
-              goals={goals}
-              rota={rota}
-              selectedDate={selectedDate}
-              todayKey={todayKey}
-              onSaveHabit={handleSaveHabit}
-              onDeleteHabit={handleDeleteHabit}
-              onCompleteHabitToday={handleCompleteHabitToday}
-              isPaired={isPaired}
-              partnerName={partnerName}
-              currentUid={user?.uid ?? null}
-              partnerUid={partnerUid}
-              sharedHabits={sharedItems.filter((item) => item.kind === 'shared_habit')}
-              onCreateSharedHabit={handleCreateSharedHabit}
-              onCompleteSharedHabitToday={handleCompleteSharedHabitToday}
-              onDeleteSharedHabit={handleDeleteSharedPartnerItem}
             />
           </motion.section>
         )}
@@ -5360,38 +6453,13 @@ export default function App() {
               onSendLivePenaltyTask={handleSendLivePartnerPenaltyTask}
               onClearLivePenaltyTask={handleClearLivePartnerPenaltyTask}
               onNavigateTab={setActiveTab}
+              myRota={rota}
+              partnerRota={partnerRota}
             />
           </motion.section>
         )}
 
-        {activeTab === 'rewards' && (
-          <motion.div
-            key="tab-rewards"
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0, transition: tabEnterTransition }}
-            exit={{ opacity: 0, y: -6, transition: tabExitTransition }}
-            className="max-w-[1360px] mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-8 space-y-4 sm:space-y-5"
-          >
-            <div>
-              <h1 className="font-display text-2xl font-bold text-slate-50 tracking-tight">
-                Rewards
-              </h1>
-              <p className="text-sm text-slate-400 mt-0.5">
-                Spend earned points on custom rewards and streak shields.
-              </p>
-            </div>
-            <RewardShopView
-              rewardPoints={profile.rewardPoints}
-              streakShields={profile.streakShields}
-              rewards={rewards}
-              onRedeem={handleRedeemReward}
-              onCreateReward={handleCreateReward}
-              onDeleteReward={handleDeleteReward}
-            />
-          </motion.div>
-        )}
-
-        {/* TAB 6: UNIFIED PROFILE HUB (Status, Progression, Account, App Options) */}
+        {/* TAB 5: UNIFIED PROFILE HUB (Status, Rewards, Progression, Account, App Options) */}
         {activeTab === 'profile' && (
           <motion.div
             key="tab-profile"
@@ -5406,7 +6474,7 @@ export default function App() {
                   Profile
                 </h1>
                 <p className="text-sm text-slate-400 mt-0.5">
-                  Status overview, progression records, account settings, and app options.
+                  Status, reward shop, progression records, account sync, and app options.
                 </p>
               </div>
 
@@ -5418,6 +6486,7 @@ export default function App() {
                 {(
                   [
                     { id: 'status', label: 'Status' },
+                    { id: 'rewards', label: 'Rewards' },
                     { id: 'progression', label: 'Progression' },
                     { id: 'account', label: 'Account' },
                     { id: 'options', label: 'App Options' },
@@ -5445,36 +6514,170 @@ export default function App() {
             </div>
 
             {profileHubTab === 'status' && (
-              <FullHunterCard
-                profile={profile}
-                tasks={tasks}
-                goals={goals}
-                todayCompletedCount={todayCompletedCount}
-                todayTotalCount={todayAllTasks.length}
-                isCloudMode={isCloudMode}
-                authReady={authReady}
-                aiInFlight={aiInFlight}
-                aiQuotaReached={aiQuotaReached}
-                pulsedStat={pulsedStat}
-                onOpenProfile={() => setProfileHubTab('account')}
-                onRequestBriefing={handleRequestBriefing}
-                onOpenEodCheckIn={handleQuickPushTest}
-                onRunMonthlyEvaluation={() => void handleRunMonthlyEvaluationManual()}
-                onSignIn={handleSignIn}
-                onOpenShare={() => setShareOpen(true)}
-                onEquipTitle={(newTitle) =>
-                  void handleUpdateSettings({
-                    displayName: profile.displayName,
-                    equippedTitle: newTitle,
-                    avatarId: normalizeAvatarId(profile.avatarId),
-                    notificationPrefs: profile.notificationPrefs,
-                  })
-                }
-                onOpenPenaltyModal={() => setPenaltyModalOpen(true)}
+              <div className="space-y-6 pb-20 md:pb-8">
+                <FullHunterCard
+                  profile={profile}
+                  tasks={tasks}
+                  goals={goals}
+                  todayCompletedCount={todayCompletedCount}
+                  todayTotalCount={todayAllTasks.length}
+                  isCloudMode={isCloudMode}
+                  authReady={authReady}
+                  aiInFlight={aiInFlight}
+                  aiQuotaReached={aiQuotaReached}
+                  pulsedStat={pulsedStat}
+                  onOpenProfile={() => setProfileHubTab('account')}
+                  onRequestBriefing={handleRequestBriefing}
+                  onOpenEodCheckIn={handleQuickPushTest}
+                  onRunMonthlyEvaluation={() => void handleRunMonthlyEvaluationManual()}
+                  onSignIn={handleSignIn}
+                  onOpenShare={() => setShareOpen(true)}
+                  onEquipTitle={(newTitle) =>
+                    void handleUpdateSettings({
+                      displayName: profile.displayName,
+                      equippedTitle: newTitle,
+                      avatarId: normalizeAvatarId(profile.avatarId),
+                      notificationPrefs: profile.notificationPrefs,
+                    })
+                  }
+                  onOpenPenaltyModal={() => setPenaltyModalOpen(true)}
+                />
+
+                {/* Full RPG Dashboard consolidated cleanly inside Profile → Status */}
+                <div className="space-y-5 pt-2 border-t border-slate-800/80">
+                  <HunterCommandBanner
+                    profile={profile}
+                    aiInFlight={aiInFlight}
+                    aiQuotaReached={aiQuotaReached}
+                    onRequestBriefing={handleRequestBriefing}
+                    onOpenNewGoal={() => setPlannerOpen(true)}
+                    onOpenShare={() => setShareOpen(true)}
+                  />
+
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
+                    <div className="lg:col-span-7 space-y-4 sm:space-y-5">
+                      <WeeklyBossCard
+                        bossState={weeklyBossState}
+                        onClaimReward={handleClaimWeeklyBossReward}
+                      />
+
+                      {isPaired && partnerName && (
+                        <DuoBossCard
+                          partnerName={partnerName}
+                          selfName={profile.displayName}
+                          selfDamage={weeklyBossState.damageDealt}
+                          partnerStreak={partnerMember?.currentStreak ?? 0}
+                          selfStreak={profile.currentStreak}
+                          sharedCompletedCount={
+                            sharedItems.filter(
+                              (i) => user?.uid && i.memberProgress?.[user.uid]?.completed
+                            ).length
+                          }
+                          sharedTotalCount={sharedItems.length}
+                          onOpenPartnerHub={() => setActiveTab('partner')}
+                        />
+                      )}
+                    </div>
+
+                    <div className="lg:col-span-5 space-y-4 sm:space-y-5">
+                      <DailyProgressPanel
+                        completedCount={todayCompletedCount}
+                        totalCount={todayAllTasks.length}
+                        mainPendingCount={todayMainPending.length}
+                        sidePendingCount={todaySidePending.length}
+                        profile={profile}
+                        todayAvailability={todayAvailability}
+                        rotaSettings={rota.settings}
+                        activeHabitsCount={activeHabitsCount}
+                        onOpenCalendar={() => setActiveTab('calendar')}
+                        onOpenHabits={() => {
+                          setTodaySubTab('habits');
+                          setActiveTab('today');
+                        }}
+                      />
+
+                      <WeeklyActivityCard
+                        profile={profile}
+                        tasks={tasks}
+                        todayKey={todayKey}
+                      />
+                    </div>
+                  </div>
+
+                  <CompactAttributesSummary
+                    profile={profile}
+                    pulsedStat={pulsedStat}
+                    onOpenFullBreakdown={() => setProfileHubTab('progression')}
+                  />
+
+                  {(systemBriefing || briefingError) && (
+                    <div
+                      className={`rounded-2xl border px-4 py-3.5 flex items-start justify-between gap-3 text-sm ${
+                        briefingError
+                          ? 'border-rose-500/40 bg-rose-950/30 text-rose-100'
+                          : 'border-sky-400/35 bg-sky-950/25 text-sky-50'
+                      }`}
+                    >
+                      <div className="space-y-1 leading-relaxed">
+                        <p>{briefingError || systemBriefing?.message}</p>
+                        {systemBriefing?.focusQuestTitle && !briefingError && (
+                          <p className="text-violet-300">
+                            Target Quest:{' '}
+                            <span className="text-slate-100">{systemBriefing.focusQuestTitle}</span>
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Dismiss System directive"
+                        onClick={() => {
+                          setSystemBriefing(null);
+                          setBriefingError(null);
+                        }}
+                        className="min-w-[40px] min-h-[40px] -m-1.5 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-100 shrink-0 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
+
+                  {evaluations
+                    .filter(
+                      (ev) => ev.generatedDate === todayKey && !dismissedEvalIds.includes(ev.id)
+                    )
+                    .map((ev) =>
+                      ev.type === 'monthly' ? (
+                        <MonthlyStatusWindowCard
+                          key={ev.id}
+                          record={ev}
+                          onAcceptBossQuest={handleAcceptEvaluationBossQuest}
+                          onDismiss={() => setDismissedEvalIds((prev) => [...prev, ev.id])}
+                        />
+                      ) : (
+                        <WeeklyEvaluationCard
+                          key={ev.id}
+                          record={ev}
+                          onAcceptBossQuest={handleAcceptEvaluationBossQuest}
+                          onDismiss={() => setDismissedEvalIds((prev) => [...prev, ev.id])}
+                        />
+                      )
+                    )}
+                </div>
+              </div>
+            )}
+
+            {profileHubTab === 'rewards' && (
+              <RewardShopView
+                rewardPoints={profile.rewardPoints}
+                streakShields={profile.streakShields}
+                rewards={rewards}
+                onRedeem={handleRedeemReward}
+                onCreateReward={handleCreateReward}
+                onDeleteReward={handleDeleteReward}
               />
             )}
 
-            {profileHubTab !== 'status' && (
+            {profileHubTab !== 'status' && profileHubTab !== 'rewards' && (
               <ProfileBadgesView
                 hideCategorySwitcher
                 controlledCategory={
@@ -5490,6 +6693,8 @@ export default function App() {
                 onChangeAccentPalette={handleChangeAccentPalette}
                 sidebarAutoCollapse={sidebarAutoCollapse}
                 onToggleSidebarAutoCollapse={toggleSidebarAutoCollapse}
+                simpleDayView={effectiveSimpleDayView}
+                onToggleSimpleDayView={handleToggleSimpleDayView}
                 profile={profile}
                 notificationPrefs={profile.notificationPrefs}
                 pushSchedule={webPushSchedule}
@@ -5555,6 +6760,7 @@ export default function App() {
         tasks={tasks}
         initialFocusDateKey={selectedDate}
         onOpenDayQuests={openDayQuestsFromCalendar}
+        onOpenAutoSchedule={() => setAutoScheduleOpen(true)}
         onSaveRota={handleSaveRota}
       />
 
@@ -5648,6 +6854,203 @@ export default function App() {
         onChoosePenaltyDimension={handleChoosePenaltyDimension}
         onCompleteDimensionTask={handleCompleteDimensionTask}
         onAbandonDimension={handleAbandonDimension}
+      />
+
+      <LightenDayModal
+        open={lightenDayOpen}
+        onClose={() => setLightenDayOpen(false)}
+        todayKey={todayKey}
+        pendingTasks={todayPendingTasks}
+        allTasks={tasks}
+        rota={rota}
+        defaultEnergy={
+          todayAvailability.isPostCall || todayAvailability.shiftType === 'call_24h'
+            ? 'post_call'
+            : 'exhausted'
+        }
+        uid={user?.uid}
+        onApplyPlan={handleApplyLightenDay}
+        onQuotaUpdated={(snap) =>
+          setAiQuota((prev) => ({
+            ...prev,
+            quotaUsed: snap.quotaUsed,
+            quotaRemaining: snap.quotaRemaining,
+            dailyLimit: snap.dailyLimit,
+          }))
+        }
+      />
+
+      {/* Global Thumb-Zone Floating AI Co-Pilot & Quick-Add Controls */}
+      {!quickAddOpen &&
+        !coPilotOpen &&
+        !plannerOpen &&
+        !lightenDayOpen &&
+        !autoScheduleOpen &&
+        !shiftCalendarOpen &&
+        !eodModalOpen &&
+        !penaltyModalOpen && (
+          <>
+            {/* Mobile Floating Orb / Capsule mode: stay hidden until the orb is pressed, then slide out from its left side */}
+            {(mobileNavStyle === 'floating-orb' || mobileNavStyle === 'floating-capsule') && (
+              <AnimatePresence>
+                {mobileNavOpen && (
+                  <motion.div
+                    key="orb-side-actions"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.14 }}
+                    className={`md:hidden fixed z-50 flex items-center gap-2.5 ${
+                      mobileNavStyle === 'floating-orb' ? 'h-[58px]' : 'h-11'
+                    }`}
+                    style={{
+                      right: mobileNavStyle === 'floating-orb' ? '86px' : '124px',
+                      bottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))',
+                    }}
+                  >
+                    <motion.button
+                      type="button"
+                      initial={{ opacity: 0, x: 56, scale: 0.72 }}
+                      animate={{ opacity: 1, x: 0, scale: 1 }}
+                      exit={{ opacity: 0, x: 42, scale: 0.76 }}
+                      transition={{ type: 'spring', stiffness: 440, damping: 32, delay: 0.05 }}
+                      whileTap={{ scale: 0.94 }}
+                      onClick={() => {
+                        setMobileNavOpen(false);
+                        setCoPilotInitialMode('chat');
+                        setCoPilotOpen(true);
+                      }}
+                      aria-label="Open AI Co-Pilot"
+                      className="min-h-[48px] px-3.5 rounded-2xl border border-violet-400/45 bg-[#0c1226]/95 backdrop-blur-md hover:border-violet-300/70 text-violet-100 shadow-[0_12px_30px_rgba(0,0,0,0.6)] inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
+                    >
+                      <Sparkles className="w-4 h-4 text-violet-300" />
+                      <span>AI</span>
+                    </motion.button>
+
+                    <motion.button
+                      type="button"
+                      initial={{ opacity: 0, x: 34, scale: 0.72 }}
+                      animate={{ opacity: 1, x: 0, scale: 1 }}
+                      exit={{ opacity: 0, x: 26, scale: 0.76 }}
+                      transition={{ type: 'spring', stiffness: 460, damping: 32, delay: 0.01 }}
+                      whileTap={{ scale: 0.92 }}
+                      onClick={() => {
+                        setMobileNavOpen(false);
+                        setQuickAddOpen(true);
+                      }}
+                      aria-label="Quick add quest, habit, or goal"
+                      className="w-[52px] h-[52px] rounded-2xl bg-sky-400 hover:bg-sky-300 text-slate-950 shadow-[0_12px_30px_rgba(56,189,248,0.38)] flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-6 h-6 stroke-[2.5]" />
+                    </motion.button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            )}
+
+            {/* Desktop (and Mobile Bottom-Bar mode without orb): keep corner controls visible */}
+            <div
+              className={`${
+                mobileNavStyle === 'bottom-bar' ? 'flex' : 'hidden md:flex'
+              } fixed bottom-[78px] right-3.5 md:bottom-6 md:right-6 z-40 items-center gap-2.5`}
+            >
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.94 }}
+                onClick={() => {
+                  setCoPilotInitialMode('chat');
+                  setCoPilotOpen(true);
+                }}
+                aria-label="Open AI Co-Pilot"
+                className="min-h-[48px] px-3.5 rounded-2xl border border-violet-400/45 bg-[#0c1226]/95 backdrop-blur-md hover:border-violet-300/70 text-violet-100 shadow-[0_12px_30px_rgba(0,0,0,0.6)] inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
+              >
+                <Sparkles className="w-4 h-4 text-violet-300" />
+                <span>AI</span>
+              </motion.button>
+
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.92 }}
+                onClick={() => setQuickAddOpen(true)}
+                aria-label="Quick add quest, habit, or goal"
+                className="w-[52px] h-[52px] rounded-2xl bg-sky-400 hover:bg-sky-300 text-slate-950 shadow-[0_12px_30px_rgba(56,189,248,0.38)] flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <Plus className="w-6 h-6 stroke-[2.5]" />
+              </motion.button>
+            </div>
+          </>
+        )}
+
+      <QuickAddSheet
+        open={quickAddOpen}
+        onClose={() => setQuickAddOpen(false)}
+        todayKey={todayKey}
+        selectedDate={selectedDate}
+        activeGoalTitles={goals.filter((g) => !g.paused && !g.completedAt).map((g) => g.title)}
+        hasPartner={isPaired}
+        partnerName={partnerName}
+        uid={user?.uid}
+        onQuickAddQuest={handleQuickAddQuestFromBar}
+        onQuickAddHabit={handleQuickAddHabitFromBar}
+        onQuickAddGoal={handleQuickAddGoalFromBar}
+        onApplySmartCapture={handleApplySmartCapture}
+        onQuotaUpdated={(snap) =>
+          setAiQuota((prev) => ({
+            ...prev,
+            quotaUsed: snap.quotaUsed,
+            quotaRemaining: snap.quotaRemaining,
+            dailyLimit: snap.dailyLimit,
+          }))
+        }
+      />
+
+      <AICoPilotDrawer
+        open={coPilotOpen}
+        onClose={() => setCoPilotOpen(false)}
+        context={coPilotLiveContext}
+        uid={user?.uid}
+        initialMode={coPilotInitialMode}
+        initialPrompt={coPilotInitialPrompt}
+        onConsumeInitialPrompt={() => setCoPilotInitialPrompt(null)}
+        onExecuteActions={handleExecuteCoPilotActions}
+        onTriggerDailyPlan={() => {
+          setActiveTab('today');
+          void handleGenerateDailyPlan();
+        }}
+        onTriggerAutoSchedule={() => setAutoScheduleOpen(true)}
+        onTriggerLightenDay={() => setLightenDayOpen(true)}
+        coachInsights={coachInsights}
+        coachLoading={coachLoading}
+        onRefreshCoachInsights={handleRefreshCoachInsights}
+        onApplyCoachInsight={handleApplyCoachInsight}
+        appliedInsightIds={appliedCoachInsightIds}
+        onQuotaUpdated={(snap) =>
+          setAiQuota((prev) => ({
+            ...prev,
+            quotaUsed: snap.quotaUsed,
+            quotaRemaining: snap.quotaRemaining,
+            dailyLimit: snap.dailyLimit,
+          }))
+        }
+      />
+
+      <AIAutoScheduleModal
+        open={autoScheduleOpen}
+        onClose={() => setAutoScheduleOpen(false)}
+        todayKey={todayKey}
+        tasks={tasks}
+        goals={goals}
+        upcomingDays={upcomingDays14}
+        uid={user?.uid}
+        onApplyMoves={handleApplyAutoScheduleMoves}
+        onQuotaUpdated={(snap) =>
+          setAiQuota((prev) => ({
+            ...prev,
+            quotaUsed: snap.quotaUsed,
+            quotaRemaining: snap.quotaRemaining,
+            dailyLimit: snap.dailyLimit,
+          }))
+        }
       />
 
       <OfflineIndicator />

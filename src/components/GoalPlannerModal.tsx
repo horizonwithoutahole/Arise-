@@ -211,7 +211,9 @@ export const GoalPlannerModal: React.FC<GoalPlannerModalProps> = ({
   onRequestBreakdown,
   onSaveGoal,
 }) => {
+  const [plannerMode, setPlannerMode] = useState<'fast' | 'study'>('fast');
   const [wizardStep, setWizardStep] = useState<1 | 2 | 3>(1);
+  const [appliedTweaks, setAppliedTweaks] = useState<string[]>([]);
 
   // Step 1 fields
   const [title, setTitle] = useState('');
@@ -1045,6 +1047,119 @@ export const GoalPlannerModal: React.FC<GoalPlannerModalProps> = ({
     }
   };
 
+  const handleQuickCreateFastGoal = async () => {
+    const trimmed = title.trim();
+    if (!trimmed) {
+      setErrorMsg('Enter a goal title first.');
+      return;
+    }
+    setErrorMsg(null);
+    setIsSaving(true);
+    try {
+      const rankForMinutes: TaskDifficulty =
+        dailyMinutes <= 15 ? 'E' : dailyMinutes <= 30 ? 'D' : dailyMinutes <= 45 ? 'C' : 'B';
+      await onSaveGoal(
+        {
+          title: trimmed,
+          category,
+          targetDays,
+        },
+        [
+          {
+            title: `${trimmed} — Day 1 starter session (${dailyMinutes}m)`,
+            difficulty: rankForMinutes,
+            dayOffset: 0,
+            estimatedMinutes: dailyMinutes,
+          },
+          {
+            title: `${trimmed} — Milestone checkpoint`,
+            difficulty: 'C',
+            dayOffset: Math.max(1, Math.min(targetDays - 1, Math.round(targetDays / 2))),
+            estimatedMinutes: dailyMinutes,
+          },
+        ]
+      );
+      resetAllState();
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to save goal.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleApplyLighterPace = () => {
+    const stepDown: Record<'E' | 'D' | 'C' | 'B' | 'A', 'E' | 'D' | 'C' | 'B' | 'A'> = {
+      A: 'B',
+      B: 'C',
+      C: 'D',
+      D: 'E',
+      E: 'E',
+    };
+    setDailyMinutes((prev) => Math.max(15, Math.round((prev * 0.75) / 5) * 5));
+    setSteps((prev) =>
+      prev.map((s) => ({
+        ...s,
+        minutes: Math.max(10, Math.round((s.minutes * 0.75) / 5) * 5),
+        difficulty: stepDown[s.difficulty],
+      }))
+    );
+    setAppliedTweaks((prev) => (prev.includes('lighter') ? prev : [...prev, 'lighter']));
+  };
+
+  const handleApplySkipCallDays = () => {
+    setStudyDaysPerWeek((prev) => Math.min(prev, 5));
+    setExpandAllDays(true);
+    setSteps((prev) =>
+      prev.map((s) => {
+        const key = getLocalDateKey(
+          new Date(Date.now() + s.dayOffset * 24 * 60 * 60 * 1000)
+        );
+        const shift = activeRota.entries[key];
+        if (shift === 'call_24h' || shift === 'night' || shift === 'post_call') {
+          return {
+            ...s,
+            dayOffset: Math.min(Math.max(0, targetDays - 1), s.dayOffset + 1),
+          };
+        }
+        return s;
+      })
+    );
+    setAppliedTweaks((prev) => (prev.includes('skip_call') ? prev : [...prev, 'skip_call']));
+  };
+
+  const handleApplySplitSessions = () => {
+    if (activeFact) {
+      setDailySessionsPerDay((prev) => Math.min(4, prev + 1));
+    }
+    setSteps((prev) => {
+      const next: PlannedStep[] = [];
+      for (const s of prev) {
+        if (s.minutes >= 30 && next.length < 12) {
+          const half = Math.max(10, Math.round(s.minutes / 2));
+          next.push({
+            ...s,
+            title: `${s.title} (Part 1)`,
+            minutes: half,
+            difficulty: s.difficulty === 'A' ? 'B' : s.difficulty === 'B' ? 'C' : 'D',
+          });
+          next.push({
+            ...s,
+            id: `${s.id}_b`,
+            title: `${s.title} (Part 2)`,
+            minutes: half,
+            difficulty: s.difficulty === 'A' ? 'B' : s.difficulty === 'B' ? 'C' : 'D',
+            dayOffset: Math.min(Math.max(0, targetDays - 1), s.dayOffset + 1),
+          });
+        } else {
+          next.push(s);
+        }
+      }
+      return next;
+    });
+    setAppliedTweaks((prev) => (prev.includes('split') ? prev : [...prev, 'split']));
+  };
+
   const handleAddManualStep = () => {
     setWizardStep(3);
     setSteps((prev) => {
@@ -1274,12 +1389,14 @@ export const GoalPlannerModal: React.FC<GoalPlannerModalProps> = ({
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1">
             <h2 className="text-xl font-semibold text-slate-100">Create New Goal</h2>
-            <p className="text-xs text-slate-400 font-mono uppercase tracking-wider">
-              {wizardStep === 1
-                ? 'Step 1 · Define Objective & Timeline'
-                : wizardStep === 2
-                  ? 'Step 2 · Tailor Scope & Verify Facts'
-                  : 'Step 3 · Preview & Lock In Quests'}
+            <p className="text-xs text-slate-400">
+              {plannerMode === 'fast' && wizardStep === 1
+                ? 'Fast Goal — enter a title and launch immediately or generate a 1-shot AI plan'
+                : wizardStep === 1
+                  ? 'Step 1 · Define Objective & Timeline'
+                  : wizardStep === 2
+                    ? 'Step 2 · Tailor Scope & Verify Facts'
+                    : 'Preview & Tweak Quests'}
             </p>
           </div>
           <IconActionButton
@@ -1292,44 +1409,194 @@ export const GoalPlannerModal: React.FC<GoalPlannerModalProps> = ({
           </IconActionButton>
         </div>
 
-        {/* 3-Step Progress Bar */}
-        <div className="grid grid-cols-3 gap-2">
-          {[
-            { num: 1 as const, label: '1 Goal' },
-            { num: 2 as const, label: '2 Tailor' },
-            { num: 3 as const, label: '3 Preview' },
-          ].map((s) => {
-            const isActive = wizardStep === s.num;
-            const isComplete = wizardStep > s.num;
-            const canClick =
-              s.num === 1 ||
-              (s.num === 2 && clarifyQuestions.length > 0) ||
-              (s.num === 3 && steps.length > 0);
-            return (
-              <button
-                key={s.num}
-                type="button"
-                disabled={!canClick}
-                onClick={() => canClick && setWizardStep(s.num)}
-                className={`min-h-[34px] rounded-lg border px-2 py-1 text-[11px] font-mono uppercase tracking-wider transition-colors ${
-                  isActive
-                    ? 'border-sky-400/70 bg-sky-500/15 text-sky-200 font-semibold'
-                    : isComplete
-                      ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-300 cursor-pointer'
-                      : canClick
-                        ? 'border-slate-700 bg-slate-900/60 text-slate-300 cursor-pointer'
-                        : 'border-slate-800 bg-slate-950/40 text-slate-500 cursor-default'
-                }`}
-              >
-                {s.label}
-              </button>
-            );
-          })}
+        {/* Fast Goal vs Exam & Study Planner Switcher */}
+        <div
+          role="tablist"
+          aria-label="Goal planner mode"
+          className="grid grid-cols-2 gap-1 rounded-xl border border-slate-800 bg-slate-950/75 p-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={plannerMode === 'fast'}
+            onClick={() => {
+              setPlannerMode('fast');
+              if (wizardStep === 2) setWizardStep(1);
+            }}
+            className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              plannerMode === 'fast'
+                ? 'bg-sky-500/20 text-sky-100 border border-sky-400/40'
+                : 'text-slate-400 hover:text-slate-200 border border-transparent'
+            }`}
+          >
+            Fast Goal
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={plannerMode === 'study'}
+            onClick={() => setPlannerMode('study')}
+            className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              plannerMode === 'study'
+                ? 'bg-sky-500/20 text-sky-100 border border-sky-400/40'
+                : 'text-slate-400 hover:text-slate-200 border border-transparent'
+            }`}
+          >
+            Exam &amp; Study Planner
+          </button>
         </div>
 
+        {/* 3-Step Progress Bar (shown in Study mode or when reviewing draft) */}
+        {(plannerMode === 'study' || wizardStep > 1) && (
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              { num: 1 as const, label: '1 Goal' },
+              { num: 2 as const, label: '2 Tailor' },
+              { num: 3 as const, label: '3 Preview' },
+            ].map((s) => {
+              const isActive = wizardStep === s.num;
+              const isComplete = wizardStep > s.num;
+              const canClick =
+                s.num === 1 ||
+                (s.num === 2 && clarifyQuestions.length > 0) ||
+                (s.num === 3 && steps.length > 0);
+              return (
+                <button
+                  key={s.num}
+                  type="button"
+                  disabled={!canClick}
+                  onClick={() => canClick && setWizardStep(s.num)}
+                  className={`min-h-[34px] rounded-lg border px-2 py-1 text-[11px] font-mono uppercase tracking-wider transition-colors ${
+                    isActive
+                      ? 'border-sky-400/70 bg-sky-500/15 text-sky-200 font-semibold'
+                      : isComplete
+                        ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-300 cursor-pointer'
+                        : canClick
+                          ? 'border-slate-700 bg-slate-900/60 text-slate-300 cursor-pointer'
+                          : 'border-slate-800 bg-slate-950/40 text-slate-500 cursor-default'
+                  }`}
+                >
+                  {s.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} className="space-y-5">
-          {/* ==================== STEP 1: DEFINE GOAL ==================== */}
-          {wizardStep === 1 && (
+          {/* ==================== FAST GOAL 1-FIELD MODE ==================== */}
+          {plannerMode === 'fast' && wizardStep === 1 && (
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <label htmlFor="fast-goal-title" className="block text-sm font-medium text-slate-200">
+                  What do you want to finish?
+                </label>
+                <input
+                  id="fast-goal-title"
+                  type="text"
+                  maxLength={120}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="e.g., Run a 5K, Read Atomic Habits, Ship portfolio redesign"
+                  className="w-full min-h-[46px] rounded-xl border border-sky-500/30 bg-slate-950/75 px-4 py-2.5 text-base sm:text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div className="space-y-1">
+                  <span className="block text-[11px] text-slate-400">Horizon</span>
+                  <select
+                    value={targetDays}
+                    onChange={(e) => setDeadline(getDefaultDeadlineKey(Number(e.target.value)))}
+                    className="w-full min-h-[40px] rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 text-xs text-slate-200 focus:outline-none focus:border-sky-400"
+                  >
+                    {DEADLINE_PRESETS.map((d) => (
+                      <option key={d} value={d}>
+                        {d} days
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <span className="block text-[11px] text-slate-400">Daily pace</span>
+                  <select
+                    value={dailyMinutes}
+                    onChange={(e) => setDailyMinutes(Number(e.target.value))}
+                    className="w-full min-h-[40px] rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 text-xs text-slate-200 focus:outline-none focus:border-sky-400"
+                  >
+                    {[15, 20, 30, 45, 60, 90].map((m) => (
+                      <option key={m} value={m}>
+                        {m} min/day
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <span className="block text-[11px] text-slate-400">Category</span>
+                  <select
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value as Goal['category'])}
+                    className="w-full min-h-[40px] rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 text-xs text-slate-200 focus:outline-none focus:border-sky-400"
+                  >
+                    {CATEGORIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {errorMsg && (
+                <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 px-3.5 py-2.5 text-xs text-rose-200">
+                  {errorMsg}
+                </div>
+              )}
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
+                <TactileButton
+                  type="button"
+                  disabled={!title.trim() || isGenerating || isSaving || aiBusy || aiQuotaReached}
+                  onClick={() => void runBreakdown(false)}
+                  className="flex-1 min-h-[44px] px-4 rounded-xl system-btn-primary text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                >
+                  {isGenerating ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Wand2 className="w-4 h-4" />
+                  )}
+                  <span>{isGenerating ? 'Drafting 1-shot plan...' : '1-Shot AI Plan'}</span>
+                </TactileButton>
+
+                <button
+                  type="button"
+                  disabled={!title.trim() || isGenerating || isSaving}
+                  onClick={() => void handleQuickCreateFastGoal()}
+                  className="min-h-[44px] px-4 rounded-xl border border-slate-700 bg-slate-900/80 hover:border-sky-400/50 text-xs font-semibold text-slate-100 inline-flex items-center justify-center gap-1.5 disabled:opacity-45 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-4 h-4" />}
+                  <span>Create Instantly</span>
+                </button>
+              </div>
+
+              <p className="text-[11px] text-slate-500">
+                Preparing for UWorld, USMLE, a textbook, or a syllabus? Switch to{' '}
+                <button
+                  type="button"
+                  onClick={() => setPlannerMode('study')}
+                  className="text-sky-300 hover:text-sky-200 underline underline-offset-2 cursor-pointer"
+                >
+                  Exam &amp; Study Planner
+                </button>{' '}
+                for verified outlines and question-bank pacing.
+              </p>
+            </div>
+          )}
+
+          {/* ==================== STEP 1: DEFINE GOAL (EXAM & STUDY MODE) ==================== */}
+          {plannerMode === 'study' && wizardStep === 1 && (
             <div className="space-y-4">
               <div className="space-y-2">
                 <label htmlFor="goal-title-input" className="block text-sm font-medium text-slate-200">
@@ -2286,6 +2553,44 @@ export const GoalPlannerModal: React.FC<GoalPlannerModalProps> = ({
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add Quest</span>
+                </button>
+              </div>
+
+              {/* One-Tap Pace Tweak Chips */}
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 p-2.5">
+                <span className="text-[11px] font-mono text-slate-400 px-1">Quick tweaks:</span>
+                <button
+                  type="button"
+                  onClick={handleApplyLighterPace}
+                  className={`min-h-[34px] px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    appliedTweaks.includes('lighter')
+                      ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
+                      : 'border-slate-700 bg-slate-900/80 text-slate-200 hover:border-sky-400/45'
+                  }`}
+                >
+                  Lighter pace
+                </button>
+                <button
+                  type="button"
+                  onClick={handleApplySkipCallDays}
+                  className={`min-h-[34px] px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    appliedTweaks.includes('skip_call')
+                      ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
+                      : 'border-slate-700 bg-slate-900/80 text-slate-200 hover:border-sky-400/45'
+                  }`}
+                >
+                  Skip call days
+                </button>
+                <button
+                  type="button"
+                  onClick={handleApplySplitSessions}
+                  className={`min-h-[34px] px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    appliedTweaks.includes('split')
+                      ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
+                      : 'border-slate-700 bg-slate-900/80 text-slate-200 hover:border-sky-400/45'
+                  }`}
+                >
+                  Split sessions
                 </button>
               </div>
 

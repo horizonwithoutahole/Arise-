@@ -501,6 +501,7 @@ export async function ensureCloudUserInitialized(
             ownerId: uid,
             goalId: mappedGoalId,
             questType: qType,
+            ...(t.habitId ? { habitId: sanitizeHabitId(t.habitId) } : {}),
             title: (t.title || '').trim().slice(0, 160) || 'Quest',
             difficulty: safeDifficulty,
             scheduledDate: sanitizeDateKey(t.scheduledDate, today),
@@ -1109,27 +1110,129 @@ export async function completeCloudTask(
   parentGoal: Goal | undefined,
   primaryStat?: AttributeKey,
   statXpAwarded?: number
-) {
-  const path = `users/${uid}/tasks/${task.id}`;
+): Promise<{ alreadyCompleted: boolean }> {
+  const cleanTaskId = sanitizeId(task.id);
+  const path = `users/${uid}/tasks/${cleanTaskId}`;
+  const inFlightKey = `${uid}:${cleanTaskId}`;
   try {
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'users', uid, 'tasks', task.id), {
-      completed: true,
-      xpAwarded,
-      rewardPointsAwarded,
-      ...(primaryStat && ATTRIBUTE_KEYS.includes(primaryStat) ? { primaryStat } : {}),
-      ...(typeof statXpAwarded === 'number' && statXpAwarded >= 0
-        ? { statXpAwarded: Math.min(1000, Math.round(statXpAwarded)) }
-        : {}),
-      updatedAt: serverTimestamp(),
-    });
+    // Wait for any in-flight habit task materialization before reading/updating
+    const pendingCreate = inFlightHabitTasks.get(inFlightKey);
+    if (pendingCreate) {
+      await pendingCreate.catch(() => undefined);
+    }
+
+    const taskRef = doc(db, 'users', uid, 'tasks', cleanTaskId);
+    const taskSnap = await getDoc(taskRef);
+
+    const safeXp = Math.min(10000, Math.max(0, Math.round(Number(xpAwarded) || 0)));
+    const safeRewardPoints = Math.min(
+      10000,
+      Math.max(0, Math.round(Number(rewardPointsAwarded) || 0))
+    );
+    const safeStatXp =
+      typeof statXpAwarded === 'number' && Number.isFinite(statXpAwarded) && statXpAwarded >= 0
+        ? Math.min(1000, Math.round(statXpAwarded))
+        : 0;
+    const safePrimaryStat =
+      primaryStat && ATTRIBUTE_KEYS.includes(primaryStat)
+        ? primaryStat
+        : inferPrimaryStat(
+            task.title,
+            task.questType === 'side' ? 'Side Quest' : undefined,
+            task.questType
+          );
+
+    // If the task is already marked completed on the server (e.g. double-tap or synced across tabs),
+    // return gracefully instead of issuing a duplicate update that violates existing().completed == false.
+    if (taskSnap.exists() && Boolean(taskSnap.data()?.completed)) {
+      return { alreadyCompleted: true };
+    }
+
+    let validParentGoalDoc = false;
+    let cleanGoalIdForUpdate: string | null = null;
     if (parentGoal) {
-      batch.update(doc(db, 'users', uid, 'goals', parentGoal.id), {
-        completedSteps: Math.min(parentGoal.totalSteps, parentGoal.completedSteps + 1),
+      cleanGoalIdForUpdate = sanitizeId(parentGoal.id);
+      const goalSnap = await getDoc(doc(db, 'users', uid, 'goals', cleanGoalIdForUpdate));
+      validParentGoalDoc = goalSnap.exists();
+    }
+
+    const batch = writeBatch(db);
+
+    if (!taskSnap.exists()) {
+      // Task hasn't been persisted yet (e.g. habit materialized on-the-fly) — create it directly as completed.
+      const isRecovery = Boolean(task.isRecoveryQuest);
+      const requestedMain =
+        !isRecovery &&
+        (task.questType ?? (task.goalId === 'side_quest' ? 'side' : 'main')) === 'main' &&
+        task.goalId !== 'side_quest';
+      let resolvedGoalId = 'side_quest';
+      let resolvedQuestType: QuestType = 'side';
+      if (isRecovery) {
+        resolvedGoalId = sanitizeId(task.goalId || 'recovery_quest');
+        resolvedQuestType = 'main';
+      } else if (requestedMain) {
+        const candidateGoalId = sanitizeId(task.goalId);
+        const goalExists =
+          validParentGoalDoc && cleanGoalIdForUpdate === candidateGoalId
+            ? true
+            : (await getDoc(doc(db, 'users', uid, 'goals', candidateGoalId))).exists();
+        if (goalExists) {
+          resolvedGoalId = candidateGoalId;
+          resolvedQuestType = 'main';
+        }
+      }
+
+      const safeDifficulty = VALID_DIFFICULTIES.has(task.difficulty) ? task.difficulty : 'E';
+      const createPayload: Record<string, unknown> = {
+        id: cleanTaskId,
+        ownerId: uid,
+        goalId: resolvedGoalId,
+        questType: resolvedQuestType,
+        title: (task.title || '').trim().slice(0, 160) || 'Quest',
+        difficulty: safeDifficulty,
+        scheduledDate: sanitizeDateKey(task.scheduledDate, getLocalDateKey()),
+        completed: true,
+        isRecoveryQuest: isRecovery,
+        xpAwarded: safeXp,
+        rewardPointsAwarded: safeRewardPoints,
+        primaryStat: safePrimaryStat,
+        statXpAwarded: safeStatXp,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (task.habitId) {
+        createPayload.habitId = sanitizeHabitId(task.habitId);
+      }
+      if (typeof task.estimatedMinutes === 'number' && task.estimatedMinutes >= 1) {
+        createPayload.estimatedMinutes = Math.min(720, Math.round(task.estimatedMinutes));
+      }
+      if (typeof task.placementReason === 'string' && task.placementReason.trim()) {
+        createPayload.placementReason = task.placementReason.trim().slice(0, 160);
+      }
+      batch.set(taskRef, createPayload);
+    } else {
+      batch.update(taskRef, {
+        completed: true,
+        xpAwarded: safeXp,
+        rewardPointsAwarded: safeRewardPoints,
+        primaryStat: safePrimaryStat,
+        statXpAwarded: safeStatXp,
         updatedAt: serverTimestamp(),
       });
     }
+
+    if (parentGoal && validParentGoalDoc && cleanGoalIdForUpdate) {
+      batch.update(doc(db, 'users', uid, 'goals', cleanGoalIdForUpdate), {
+        completedSteps: Math.min(
+          1000,
+          Math.max(0, Math.min(parentGoal.totalSteps, parentGoal.completedSteps + 1))
+        ),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
     await batch.commit();
+    return { alreadyCompleted: false };
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1889,48 +1992,86 @@ export async function deleteCloudHabit(uid: string, habitId: string) {
   }
 }
 
-export async function ensureCloudHabitTask(uid: string, task: DailyTask): Promise<boolean> {
+const inFlightHabitTasks = new Map<
+  string,
+  Promise<'created' | 'exists_pending' | 'exists_completed'>
+>();
+
+export async function ensureCloudHabitTask(
+  uid: string,
+  task: DailyTask
+): Promise<'created' | 'exists_pending' | 'exists_completed'> {
   const cleanId = sanitizeId(task.id);
   const path = `users/${uid}/tasks/${cleanId}`;
-  try {
-    const ref = doc(db, 'users', uid, 'tasks', cleanId);
-    const snap = await getDoc(ref);
-    if (snap.exists()) return false;
+  const flightKey = `${uid}:${cleanId}`;
 
-    const qType: QuestType = task.questType === 'main' && task.goalId !== 'side_quest' ? 'main' : 'side';
-    const docData: Record<string, unknown> = {
-      id: cleanId,
-      ownerId: uid,
-      goalId: qType === 'main' ? sanitizeId(task.goalId) : 'side_quest',
-      questType: qType,
-      title: task.title.trim().slice(0, 160),
-      difficulty: task.difficulty,
-      scheduledDate: task.scheduledDate,
-      completed: false,
-      isRecoveryQuest: false,
-      xpAwarded: 0,
-      rewardPointsAwarded: 0,
-      primaryStat:
-        task.primaryStat && ATTRIBUTE_KEYS.includes(task.primaryStat)
-          ? task.primaryStat
-          : inferPrimaryStat(task.title, qType === 'side' ? 'Side Quest' : undefined, qType),
-      statXpAwarded: 0,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-    if (task.habitId) {
-      docData.habitId = sanitizeHabitId(task.habitId);
-    }
-    if (typeof task.estimatedMinutes === 'number' && task.estimatedMinutes > 0) {
-      docData.estimatedMinutes = Math.min(720, Math.max(1, Math.round(task.estimatedMinutes)));
-    }
-    if (typeof task.placementReason === 'string' && task.placementReason.trim()) {
-      docData.placementReason = task.placementReason.trim().slice(0, 160);
-    }
-    await setDoc(ref, docData);
-    return true;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+  const existingPromise = inFlightHabitTasks.get(flightKey);
+  if (existingPromise) {
+    return existingPromise;
   }
+
+  const run = (async (): Promise<'created' | 'exists_pending' | 'exists_completed'> => {
+    try {
+      const ref = doc(db, 'users', uid, 'tasks', cleanId);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        return snap.data()?.completed ? 'exists_completed' : 'exists_pending';
+      }
+
+      let qType: QuestType =
+        task.questType === 'main' && task.goalId !== 'side_quest' ? 'main' : 'side';
+      let resolvedGoalId = 'side_quest';
+      if (qType === 'main') {
+        const candidateGoalId = sanitizeId(task.goalId);
+        const goalSnap = await getDoc(doc(db, 'users', uid, 'goals', candidateGoalId));
+        if (goalSnap.exists()) {
+          resolvedGoalId = candidateGoalId;
+        } else {
+          qType = 'side';
+          resolvedGoalId = 'side_quest';
+        }
+      }
+
+      const safeDifficulty = VALID_DIFFICULTIES.has(task.difficulty) ? task.difficulty : 'E';
+      const docData: Record<string, unknown> = {
+        id: cleanId,
+        ownerId: uid,
+        goalId: resolvedGoalId,
+        questType: qType,
+        title: (task.title || '').trim().slice(0, 160) || 'Habit Quest',
+        difficulty: safeDifficulty,
+        scheduledDate: sanitizeDateKey(task.scheduledDate, getLocalDateKey()),
+        completed: false,
+        isRecoveryQuest: false,
+        xpAwarded: 0,
+        rewardPointsAwarded: 0,
+        primaryStat:
+          task.primaryStat && ATTRIBUTE_KEYS.includes(task.primaryStat)
+            ? task.primaryStat
+            : inferPrimaryStat(task.title, qType === 'side' ? 'Side Quest' : undefined, qType),
+        statXpAwarded: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (task.habitId) {
+        docData.habitId = sanitizeHabitId(task.habitId);
+      }
+      if (typeof task.estimatedMinutes === 'number' && task.estimatedMinutes > 0) {
+        docData.estimatedMinutes = Math.min(720, Math.max(1, Math.round(task.estimatedMinutes)));
+      }
+      if (typeof task.placementReason === 'string' && task.placementReason.trim()) {
+        docData.placementReason = task.placementReason.trim().slice(0, 160);
+      }
+      await setDoc(ref, docData);
+      return 'created';
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    } finally {
+      inFlightHabitTasks.delete(flightKey);
+    }
+  })();
+
+  inFlightHabitTasks.set(flightKey, run);
+  return run;
 }
 

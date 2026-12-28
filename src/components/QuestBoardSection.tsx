@@ -77,6 +77,7 @@ interface QuestBoardSectionProps {
   sharedQuestsForDate?: SharedPartnerItem[];
   onCompleteSharedQuest?: (item: SharedPartnerItem) => void;
   onDeleteSharedQuest?: (itemId: string) => void;
+  hideInlineAdd?: boolean;
 }
 
 const RANK_TEXT_COLOR: Record<TaskDifficulty, string> = {
@@ -355,6 +356,7 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
   sharedQuestsForDate = [],
   onCompleteSharedQuest,
   onDeleteSharedQuest,
+  hideInlineAdd = false,
 }) => {
   const [filterMode, setFilterMode] = useState<QuestFilterMode>('all');
   const [swipedTaskId, setSwipedTaskId] = useState<string | null>(null);
@@ -667,30 +669,32 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
             })}
           </div>
 
-          <TactileButton
-            aria-expanded={addQuestOpen}
-            onClick={onToggleAddQuest}
-            className="min-h-[40px] px-3 rounded-xl border border-sky-400/35 bg-sky-500/10 hover:bg-sky-500/18 text-sky-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Add</span>
-            <motion.span
-              animate={{ rotate: addQuestOpen ? 180 : 0 }}
-              transition={snappySpring}
-              className="inline-flex"
+          {!hideInlineAdd && (
+            <TactileButton
+              aria-expanded={addQuestOpen}
+              onClick={onToggleAddQuest}
+              className="min-h-[40px] px-3 rounded-xl border border-sky-400/35 bg-sky-500/10 hover:bg-sky-500/18 text-sky-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {addQuestOpen ? (
-                <ChevronUp className="w-3.5 h-3.5 opacity-80" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5 opacity-80" />
-              )}
-            </motion.span>
-          </TactileButton>
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add</span>
+              <motion.span
+                animate={{ rotate: addQuestOpen ? 180 : 0 }}
+                transition={snappySpring}
+                className="inline-flex"
+              >
+                {addQuestOpen ? (
+                  <ChevronUp className="w-3.5 h-3.5 opacity-80" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 opacity-80" />
+                )}
+              </motion.span>
+            </TactileButton>
+          )}
         </div>
       </div>
 
       <AnimatePresence initial={false}>
-        {addQuestOpen && (
+        {!hideInlineAdd && addQuestOpen && (
           <motion.form
             key="quick-add-form"
             onSubmit={onSubmitQuickAdd}

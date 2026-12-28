@@ -3,15 +3,11 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   Award,
   CalendarDays,
-  ChevronRight,
-  ListChecks,
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
-  Repeat,
-  Shield,
-  ShoppingBag,
+  SunMedium,
   Target,
   Users,
   X,
@@ -21,15 +17,7 @@ import { HunterRank } from '../lib/systemEngine';
 import { cn } from '../lib/cn';
 import { drawerSpring, gentleFade, snappySpring, tabSlideSpring } from '../lib/motionPresets';
 
-export type CommandTab =
-  | 'hunter'
-  | 'quests'
-  | 'calendar'
-  | 'habits'
-  | 'goals'
-  | 'partner'
-  | 'rewards'
-  | 'profile';
+export type CommandTab = 'today' | 'calendar' | 'goals' | 'partner' | 'profile';
 
 export type AccentPalette = 'shadow-cyan' | 'monarch-violet' | 'blood-crimson';
 
@@ -61,7 +49,7 @@ export const ACCENT_PALETTE_OPTIONS: Array<{
   },
 ];
 
-export type MobileNavStyle = 'floating-orb' | 'floating-capsule' | 'bottom-bar';
+export type MobileNavStyle = 'bottom-bar' | 'floating-orb' | 'floating-capsule';
 
 export const MOBILE_NAV_STYLE_KEY = 'arise_mobile_nav_style_v1';
 
@@ -71,19 +59,19 @@ export const MOBILE_NAV_STYLE_OPTIONS: Array<{
   description: string;
 }> = [
   {
+    id: 'bottom-bar',
+    label: 'Bottom 5-Tab Bar',
+    description: 'Direct 1-tap access to Today, Calendar, Goals, Partner, and Profile',
+  },
+  {
     id: 'floating-orb',
     label: 'Floating Orb',
-    description: 'Compact corner orb that expands into a smooth speed-dial menu',
+    description: 'Compact corner orb that expands into a speed-dial menu',
   },
   {
     id: 'floating-capsule',
     label: 'Floating Capsule',
-    description: 'Translucent pill showing the active tab; tap to reveal all destinations',
-  },
-  {
-    id: 'bottom-bar',
-    label: 'Classic Bottom Bar',
-    description: 'Traditional fixed 5-tab navigation bar across the bottom edge',
+    description: 'Compact floating button showing the active destination',
   },
 ];
 
@@ -95,18 +83,12 @@ interface NavItemConfig {
 }
 
 export const SIDEBAR_NAV_ITEMS: NavItemConfig[] = [
-  { id: 'hunter', label: 'Hunter', description: 'Command center & status', Icon: Shield },
-  { id: 'quests', label: 'Quests', description: 'Daily main & side quests', Icon: ListChecks },
+  { id: 'today', label: 'Today', description: 'Daily quests, habits & quick capture', Icon: SunMedium },
   { id: 'calendar', label: 'Calendar', description: 'Monthly shifts & schedule', Icon: CalendarDays },
-  { id: 'habits', label: 'Habits', description: 'Recurring daily routines', Icon: Repeat },
-  { id: 'goals', label: 'Goals', description: 'Long-term plans & units', Icon: Target },
-  { id: 'partner', label: 'Partner', description: 'Shared quests, rota & penalties', Icon: Users },
-  { id: 'rewards', label: 'Rewards', description: 'Point shop & shields', Icon: ShoppingBag },
-  { id: 'profile', label: 'Profile', description: 'Badges, sync & settings', Icon: Award },
+  { id: 'goals', label: 'Goals', description: 'Fast goals & study plans', Icon: Target },
+  { id: 'partner', label: 'Partner', description: 'Shared quests, free windows & rota', Icon: Users },
+  { id: 'profile', label: 'Profile', description: 'Status, rewards, badges & settings', Icon: Award },
 ];
-
-const MOBILE_PRIMARY_IDS: CommandTab[] = ['hunter', 'quests', 'calendar', 'habits'];
-const MOBILE_MORE_IDS: CommandTab[] = ['partner', 'goals', 'rewards', 'profile'];
 
 export const SIDEBAR_SPRING = { type: 'spring' as const, stiffness: 360, damping: 36, mass: 0.9 };
 
@@ -126,6 +108,8 @@ interface CommandNavigationProps {
   onExpandedChange?: (expanded: boolean) => void;
   mobileTopBarRight?: React.ReactNode;
   mobileNavStyle?: MobileNavStyle;
+  floatingOpen?: boolean;
+  onFloatingOpenChange?: (open: boolean) => void;
 }
 
 const AriseLogoMark: React.FC<{ size?: 'sm' | 'md' }> = ({ size = 'md' }) => (
@@ -145,11 +129,7 @@ const AriseLogoMark: React.FC<{ size?: 'sm' | 'md' }> = ({ size = 'md' }) => (
 );
 
 const AriseGateSigil: React.FC<{ open: boolean }> = ({ open }) => (
-  <svg
-    viewBox="0 0 28 28"
-    className="w-6 h-6 relative z-10"
-    aria-hidden="true"
-  >
+  <svg viewBox="0 0 28 28" className="w-6 h-6 relative z-10" aria-hidden="true">
     <defs>
       <linearGradient id="ariseSigilGrad" x1="0%" y1="0%" x2="100%" y2="100%">
         <stop offset="0%" stopColor={open ? '#050a14' : '#f8fafc'} />
@@ -164,7 +144,6 @@ const AriseGateSigil: React.FC<{ open: boolean }> = ({ open }) => (
       </g>
     ) : (
       <g>
-        {/* Outer diamond frame */}
         <polygon
           points="14,3.2 24.8,14 14,24.8 3.2,14"
           fill="none"
@@ -172,7 +151,6 @@ const AriseGateSigil: React.FC<{ open: boolean }> = ({ open }) => (
           strokeWidth="1.4"
           strokeOpacity="0.9"
         />
-        {/* Rising ARISE inner chevron-blade */}
         <path
           d="M9.5 16.5L14 8.5L18.5 16.5"
           fill="none"
@@ -181,7 +159,6 @@ const AriseGateSigil: React.FC<{ open: boolean }> = ({ open }) => (
           strokeLinecap="round"
           strokeLinejoin="round"
         />
-        {/* Core star diamond */}
         <polygon points="14,15 16.2,17.2 14,19.4 11.8,17.2" fill="var(--accent-primary)" />
       </g>
     )}
@@ -195,7 +172,6 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
   hunterName,
   hunterRank,
   hunterLevel,
-  activeHabitsCount,
   pendingTodayCount,
   hasPenaltyAlert,
   partnerInPenalty = false,
@@ -203,10 +179,17 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
   onToggleAutoCollapse,
   onExpandedChange,
   mobileTopBarRight,
-  mobileNavStyle = 'floating-orb',
+  mobileNavStyle = 'bottom-bar',
+  floatingOpen: floatingOpenProp,
+  onFloatingOpenChange,
 }) => {
-  const [moreOpen, setMoreOpen] = useState(false);
-  const [floatingOpen, setFloatingOpen] = useState(false);
+  const [internalFloatingOpen, setInternalFloatingOpen] = useState(false);
+  const floatingOpen = floatingOpenProp !== undefined ? floatingOpenProp : internalFloatingOpen;
+  const setFloatingOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === 'function' ? next(floatingOpen) : next;
+    setInternalFloatingOpen(resolved);
+    onFloatingOpenChange?.(resolved);
+  };
   const [isHovered, setIsHovered] = useState(false);
   const [isFocusWithin, setIsFocusWithin] = useState(false);
 
@@ -216,16 +199,7 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
     onExpandedChange?.(isExpanded);
   }, [isExpanded, onExpandedChange]);
 
-  const isMoreTabActive = MOBILE_MORE_IDS.includes(activeTab);
-  const mobilePrimaryItems = MOBILE_PRIMARY_IDS.map(
-    (id) => SIDEBAR_NAV_ITEMS.find((item) => item.id === id)!
-  );
-  const mobileMoreItems = MOBILE_MORE_IDS.map(
-    (id) => SIDEBAR_NAV_ITEMS.find((item) => item.id === id)!
-  );
-
   const handleSelect = (tab: CommandTab) => {
-    setMoreOpen(false);
     setFloatingOpen(false);
     onSelectTab(tab);
   };
@@ -261,7 +235,7 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
         >
           <button
             type="button"
-            onClick={() => handleSelect('hunter')}
+            onClick={() => handleSelect('today')}
             title="ARISE"
             className="flex items-center gap-3 text-left group cursor-pointer focus:outline-none min-w-0"
           >
@@ -285,16 +259,13 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
           </button>
         </div>
 
-        {/* Navigation Links */}
+        {/* Navigation Links (5 Core Tabs) */}
         <nav className="flex-1 min-h-0 px-2.5 py-4 space-y-1 overflow-y-auto overflow-x-hidden">
           {SIDEBAR_NAV_ITEMS.map(({ id, label, Icon }) => {
             const active = activeTab === id;
-            const showCount =
-              id === 'quests' && pendingTodayCount > 0
-                ? pendingTodayCount
-                : id === 'habits' && activeHabitsCount > 0
-                  ? activeHabitsCount
-                  : null;
+            const showCount = id === 'today' && pendingTodayCount > 0 ? pendingTodayCount : null;
+            const showAlert =
+              (id === 'today' && hasPenaltyAlert) || (id === 'partner' && partnerInPenalty);
 
             return (
               <motion.button
@@ -306,7 +277,7 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
                 transition={{ duration: 0.12, ease: [0.22, 1, 0.36, 1] }}
                 aria-current={active ? 'page' : undefined}
                 className={cn(
-                  'relative w-full min-h-[40px] py-2 rounded-lg flex items-center text-sm font-medium transition-colors cursor-pointer group/nav',
+                  'relative w-full min-h-[42px] py-2 rounded-lg flex items-center text-sm font-medium transition-colors cursor-pointer group/nav',
                   isExpanded ? 'px-3 justify-between gap-2.5' : 'px-0 justify-center',
                   active
                     ? 'text-slate-50'
@@ -346,22 +317,15 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
                   )}
                 </span>
 
-                {/* Collapsed corner indicator dot */}
-                {!isExpanded &&
-                  (showCount !== null ||
-                    (id === 'hunter' && hasPenaltyAlert) ||
-                    (id === 'partner' && partnerInPenalty)) && (
-                    <span
-                      className={cn(
-                        'absolute top-2 right-2.5 z-10 w-1.5 h-1.5 rounded-full',
-                        (id === 'hunter' && hasPenaltyAlert) ||
-                          (id === 'partner' && partnerInPenalty)
-                          ? 'bg-rose-400 animate-pulse'
-                          : 'bg-sky-400'
-                      )}
-                      aria-hidden="true"
-                    />
-                  )}
+                {!isExpanded && (showCount !== null || showAlert) && (
+                  <span
+                    className={cn(
+                      'absolute top-2 right-2.5 z-10 w-1.5 h-1.5 rounded-full',
+                      showAlert ? 'bg-rose-400' : 'bg-sky-400'
+                    )}
+                    aria-hidden="true"
+                  />
+                )}
 
                 {isExpanded && showCount !== null ? (
                   <span
@@ -372,11 +336,9 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
                   >
                     {showCount}
                   </span>
-                ) : isExpanded &&
-                  ((id === 'hunter' && hasPenaltyAlert) ||
-                    (id === 'partner' && partnerInPenalty)) ? (
+                ) : isExpanded && showAlert ? (
                   <span
-                    className="relative z-10 w-2 h-2 rounded-full bg-rose-400 animate-pulse shrink-0"
+                    className="relative z-10 w-2 h-2 rounded-full bg-rose-400 shrink-0"
                     aria-label={id === 'partner' ? 'Partner in penalty' : 'Penalty alert'}
                   />
                 ) : null}
@@ -395,7 +357,7 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
             onClick={onOpenNewGoal}
             title={!isExpanded ? 'New Goal' : undefined}
             className={cn(
-              'w-full min-h-[42px] rounded-xl system-btn-primary text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer overflow-hidden',
+              'w-full min-h-[42px] rounded-xl system-btn-primary text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer overflow-hidden whitespace-nowrap',
               isExpanded ? 'px-3.5' : 'px-0'
             )}
           >
@@ -446,7 +408,7 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
                 <span
                   className={cn(
                     'w-1.5 h-1.5 rounded-full shrink-0 transition-colors',
-                    autoCollapse ? 'bg-sky-400 shadow-[0_0_6px_rgba(56,189,248,0.8)]' : 'bg-slate-600'
+                    autoCollapse ? 'bg-sky-400' : 'bg-slate-600'
                   )}
                   aria-hidden="true"
                 />
@@ -486,7 +448,7 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
         <div className="px-4 h-[52px] flex items-center justify-between gap-3">
           <button
             type="button"
-            onClick={() => handleSelect('hunter')}
+            onClick={() => handleSelect('today')}
             className="flex items-center gap-2.5 cursor-pointer"
           >
             <AriseLogoMark size="sm" />
@@ -497,6 +459,61 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
           {mobileTopBarRight}
         </div>
       </header>
+
+      {/* Mobile Navigation: Classic Bottom 5-Tab Bar (Direct 5 tabs, no More drawer) */}
+      {mobileNavStyle === 'bottom-bar' && (
+        <nav
+          aria-label="Mobile Navigation"
+          className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-slate-800/90 bg-[#060a14]/96 backdrop-blur-xl pb-safe"
+        >
+          <div className="grid grid-cols-5 h-[58px] items-center px-1">
+            {SIDEBAR_NAV_ITEMS.map(({ id, label, Icon }) => {
+              const active = activeTab === id;
+              const showDot =
+                (id === 'today' && hasPenaltyAlert) || (id === 'partner' && partnerInPenalty);
+              return (
+                <motion.button
+                  key={id}
+                  type="button"
+                  whileTap={{ scale: 0.88 }}
+                  transition={snappySpring}
+                  onClick={() => handleSelect(id)}
+                  aria-current={active ? 'page' : undefined}
+                  className={cn(
+                    'relative h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-lg transition-colors cursor-pointer',
+                    active ? 'text-sky-300' : 'text-slate-400 hover:text-slate-200'
+                  )}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="mobile-bottom-indicator"
+                      transition={tabSlideSpring}
+                      className="absolute top-0 inset-x-3 h-[2px] rounded-full bg-sky-400"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <motion.span
+                    animate={{ y: active ? -1 : 0 }}
+                    transition={{ duration: 0.14 }}
+                    className="relative"
+                  >
+                    <Icon className="w-5 h-5" />
+                    {showDot && (
+                      <span
+                        className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-rose-400"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </motion.span>
+                  <span className="text-[10px] font-medium tracking-tight whitespace-nowrap">
+                    {label}
+                  </span>
+                </motion.button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
 
       {/* Mobile Navigation: Floating Orb (Speed Dial) */}
       {mobileNavStyle === 'floating-orb' && (
@@ -530,11 +547,7 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
                     .map(({ id, label, Icon }, idx) => {
                       const active = activeTab === id;
                       const badge =
-                        id === 'quests' && pendingTodayCount > 0
-                          ? pendingTodayCount
-                          : id === 'habits' && activeHabitsCount > 0
-                            ? activeHabitsCount
-                            : null;
+                        id === 'today' && pendingTodayCount > 0 ? pendingTodayCount : null;
                       return (
                         <motion.button
                           key={id}
@@ -559,13 +572,13 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
                           <span className="text-xs font-semibold tracking-wide whitespace-nowrap flex items-center gap-2">
                             {label}
                             {badge !== null && (
-                              <span className="font-mono text-[10px] tabular-nums px-1.5 py-0.5 bg-sky-500/20 text-sky-200 rounded-full">
+                              <span className="font-mono text-[10px] tabular-nums text-sky-300">
                                 {badge}
                               </span>
                             )}
-                            {((id === 'hunter' && hasPenaltyAlert) ||
+                            {((id === 'today' && hasPenaltyAlert) ||
                               (id === 'partner' && partnerInPenalty)) && (
-                              <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse" />
+                              <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
                             )}
                           </span>
                           <span
@@ -596,7 +609,6 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
             className="fixed z-50 right-4 w-[58px] h-[58px] rounded-full flex items-center justify-center cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
             style={{ bottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }}
           >
-            {/* Outer ambient obsidian glow */}
             <span
               aria-hidden="true"
               className={cn(
@@ -606,8 +618,6 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
                   : 'bg-[#070b14] shadow-[0_16px_38px_-6px_rgba(0,0,0,0.92),0_0_24px_-8px_rgba(56,189,248,0.45)]'
               )}
             />
-
-            {/* Slowly rotating precision SVG astrolabe arc */}
             {!floatingOpen && (
               <svg
                 viewBox="0 0 64 64"
@@ -631,12 +641,8 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
                   strokeDasharray="62 24 20 24"
                   strokeLinecap="round"
                 />
-                <circle cx="32" cy="3" r="2" fill="#7dd3fc" />
-                <circle cx="32" cy="61" r="1.5" fill="#c4b5fd" />
               </svg>
             )}
-
-            {/* Inner specular core ring */}
             <span
               aria-hidden="true"
               className={cn(
@@ -646,8 +652,6 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
                   : 'border-sky-300/25 bg-[radial-gradient(circle_at_30%_25%,rgba(56,189,248,0.18),rgba(7,11,20,0.96)_72%)]'
               )}
             />
-
-            {/* Custom ARISE Shadow Gate Sigil */}
             <motion.span
               animate={{ rotate: floatingOpen ? 180 : 0, scale: floatingOpen ? 0.92 : 1 }}
               transition={snappySpring}
@@ -655,10 +659,9 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
             >
               <AriseGateSigil open={floatingOpen} />
             </motion.span>
-
             {!floatingOpen && hasAnyAlert && (
               <span
-                className="absolute top-1 right-1 z-20 w-2.5 h-2.5 rounded-full bg-rose-400 ring-2 ring-[#070b14] animate-pulse"
+                className="absolute top-1 right-1 z-20 w-2.5 h-2.5 rounded-full bg-rose-400 ring-2 ring-[#070b14]"
                 aria-hidden="true"
               />
             )}
@@ -696,11 +699,7 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
                   {SIDEBAR_NAV_ITEMS.map(({ id, label, Icon }) => {
                     const active = activeTab === id;
                     const badge =
-                      id === 'quests' && pendingTodayCount > 0
-                        ? pendingTodayCount
-                        : id === 'habits' && activeHabitsCount > 0
-                          ? activeHabitsCount
-                          : null;
+                      id === 'today' && pendingTodayCount > 0 ? pendingTodayCount : null;
                     return (
                       <motion.button
                         key={id}
@@ -729,9 +728,9 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
                             {badge}
                           </span>
                         ) : (
-                          ((id === 'hunter' && hasPenaltyAlert) ||
+                          ((id === 'today' && hasPenaltyAlert) ||
                             (id === 'partner' && partnerInPenalty)) && (
-                            <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse shrink-0" />
+                            <span className="w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0" />
                           )
                         )}
                       </motion.button>
@@ -760,7 +759,7 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
             <ActiveIcon className={cn('w-4 h-4 shrink-0', floatingOpen ? 'text-slate-950' : 'text-sky-300')} />
             <span>{floatingOpen ? 'Close' : activeNavConfig.label}</span>
             {!floatingOpen && hasAnyAlert && (
-              <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse" />
+              <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
             )}
             <motion.span
               animate={{ rotate: floatingOpen ? 90 : 0 }}
@@ -772,182 +771,6 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
           </motion.button>
         </div>
       )}
-
-      {/* Mobile Navigation: Classic Bottom 5-Tab Bar */}
-      {mobileNavStyle === 'bottom-bar' && (
-      <nav
-        aria-label="Mobile Navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-slate-800/90 bg-[#060a14]/96 backdrop-blur-xl pb-safe"
-      >
-        <div className="grid grid-cols-5 h-[58px] items-center px-1">
-          {mobilePrimaryItems.map(({ id, label, Icon }) => {
-            const active = activeTab === id;
-            return (
-              <motion.button
-                key={id}
-                type="button"
-                whileTap={{ scale: 0.88 }}
-                transition={snappySpring}
-                onClick={() => handleSelect(id)}
-                aria-current={active ? 'page' : undefined}
-                className={cn(
-                  'relative h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-lg transition-colors cursor-pointer',
-                  active ? 'text-sky-300' : 'text-slate-400 hover:text-slate-200'
-                )}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="mobile-bottom-indicator"
-                    transition={tabSlideSpring}
-                    className="absolute top-0 inset-x-4 h-[2px] rounded-full bg-sky-400"
-                    aria-hidden="true"
-                  />
-                )}
-                <motion.span
-                  animate={{ y: active ? -1 : 0 }}
-                  transition={{ duration: 0.14 }}
-                >
-                  <Icon className="w-5 h-5" />
-                </motion.span>
-                <span className="text-[10px] font-medium tracking-tight">{label}</span>
-              </motion.button>
-            );
-          })}
-
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.92 }}
-            transition={{ duration: 0.12 }}
-            onClick={() => setMoreOpen((prev) => !prev)}
-            aria-expanded={moreOpen}
-            aria-label="More navigation options"
-            className={cn(
-              'relative h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-lg transition-colors cursor-pointer',
-              isMoreTabActive || moreOpen ? 'text-sky-300' : 'text-slate-400 hover:text-slate-200'
-            )}
-          >
-            {isMoreTabActive && (
-              <motion.span
-                layoutId="mobile-bottom-indicator"
-                transition={tabSlideSpring}
-                className="absolute top-0 inset-x-4 h-[2px] rounded-full bg-sky-400"
-                aria-hidden="true"
-              />
-            )}
-            <motion.span
-              animate={{ rotate: moreOpen ? 90 : 0 }}
-              transition={snappySpring}
-              className="relative"
-            >
-              <MoreHorizontal className="w-5 h-5" />
-              {partnerInPenalty && (
-                <span
-                  className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-rose-400 animate-pulse"
-                  aria-label="Partner in penalty"
-                />
-              )}
-            </motion.span>
-            <span className="text-[10px] font-medium tracking-tight">More</span>
-          </motion.button>
-        </div>
-      </nav>
-      )}
-
-      {/* Mobile More Bottom Sheet */}
-      <AnimatePresence>
-        {moreOpen && (
-          <div className="md:hidden fixed inset-0 z-50 flex items-end">
-            <motion.button
-              type="button"
-              aria-label="Close navigation menu"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={gentleFade}
-              onClick={() => setMoreOpen(false)}
-              className="fixed inset-0 bg-black/70 backdrop-blur-sm cursor-pointer"
-            />
-
-            <motion.div
-              role="dialog"
-              aria-modal="true"
-              aria-label="More pages"
-              initial={{ y: '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: '100%' }}
-              transition={drawerSpring}
-              className="relative z-10 w-full rounded-t-3xl border-t border-sky-400/30 bg-[#080d1a] px-4 pt-3 pb-safe-sheet space-y-2 shadow-[0_-20px_50px_-15px_rgba(0,0,0,0.8)]"
-            >
-              <div className="w-10 h-1 rounded-full bg-slate-700 mx-auto mb-2" aria-hidden="true" />
-              <div className="flex items-center justify-between px-1 pb-1">
-                <span className="font-display text-sm font-semibold text-slate-200 tracking-wide">
-                  More Destinations
-                </span>
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.88, rotate: 90 }}
-                  transition={snappySpring}
-                  onClick={() => setMoreOpen(false)}
-                  aria-label="Close more menu"
-                  className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-100 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </motion.button>
-              </div>
-
-              <div className="divide-y divide-slate-800/75 rounded-2xl border border-slate-800/80 bg-[#0c1324]/90 overflow-hidden">
-                {mobileMoreItems.map(({ id, label, description, Icon }, idx) => {
-                  const active = activeTab === id;
-                  return (
-                    <motion.button
-                      key={id}
-                      type="button"
-                      initial={{ opacity: 0, x: -10 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ ...snappySpring, delay: idx * 0.035 }}
-                      whileTap={{ scale: 0.985 }}
-                      onClick={() => handleSelect(id)}
-                      className={cn(
-                        'w-full min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 text-left transition-colors active:bg-slate-800/70 cursor-pointer',
-                        active ? 'bg-sky-500/12 text-sky-200' : 'text-slate-200 hover:bg-slate-800/40'
-                      )}
-                    >
-                      <span className="flex items-center gap-3.5 min-w-0">
-                        <span
-                          className={cn(
-                            'w-9 h-9 rounded-xl flex items-center justify-center border shrink-0 transition-colors',
-                            active
-                              ? 'border-sky-400/45 bg-sky-500/15 text-sky-300'
-                              : 'border-slate-800 bg-slate-900/90 text-slate-400'
-                          )}
-                        >
-                          <Icon className="w-4.5 h-4.5" />
-                        </span>
-                        <span className="min-w-0">
-                          <span className="flex items-center gap-2 text-sm font-semibold">
-                            <span>{label}</span>
-                            {id === 'partner' && partnerInPenalty && (
-                              <span className="w-2 h-2 rounded-full bg-rose-400 animate-pulse shrink-0" />
-                            )}
-                          </span>
-                          <span className="block text-xs text-slate-400 truncate">
-                            {id === 'partner' && partnerInPenalty
-                              ? 'Partner is in Penalty Dimension'
-                              : description}
-                          </span>
-                        </span>
-                      </span>
-                      <ChevronRight
-                        className={cn('w-4 h-4 shrink-0', active ? 'text-sky-300' : 'text-slate-500')}
-                      />
-                    </motion.button>
-                  );
-                })}
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
     </>
   );
 };
