@@ -214,6 +214,10 @@ interface DuoBossCardProps {
   selfStreak: number;
   sharedCompletedCount: number;
   sharedTotalCount: number;
+  claimed?: boolean;
+  rewardXp?: number;
+  rewardPoints?: number;
+  onClaimReward?: () => Promise<void>;
   onOpenPartnerHub: () => void;
 }
 
@@ -225,8 +229,13 @@ export const DuoBossCard: React.FC<DuoBossCardProps> = ({
   selfStreak,
   sharedCompletedCount,
   sharedTotalCount,
+  claimed = false,
+  rewardXp = 180,
+  rewardPoints = 60,
+  onClaimReward,
   onOpenPartnerHub,
 }) => {
+  const [claiming, setClaiming] = useState(false);
   const maxHp = 600;
   const partnerBonusDmg = Math.min(280, partnerStreak * 25 + sharedCompletedCount * 35);
   const totalDmg = selfDamage + partnerBonusDmg;
@@ -234,6 +243,16 @@ export const DuoBossCard: React.FC<DuoBossCardProps> = ({
   const remainingPct = Math.round((remainingHp / maxHp) * 100);
   const dealtPct = Math.min(100, Math.round((totalDmg / maxHp) * 100));
   const defeated = remainingHp === 0;
+
+  const handleClaim = async () => {
+    if (claiming || !defeated || claimed || !onClaimReward) return;
+    setClaiming(true);
+    try {
+      await onClaimReward();
+    } finally {
+      setClaiming(false);
+    }
+  };
 
   return (
     <section
@@ -309,6 +328,22 @@ export const DuoBossCard: React.FC<DuoBossCardProps> = ({
           </span>
         </div>
       </div>
+
+      {defeated && !claimed && onClaimReward && (
+        <TactileButton
+          lift
+          disabled={claiming}
+          onClick={() => void handleClaim()}
+          className="btn-primary w-full min-h-[42px] text-xs inline-flex items-center justify-center gap-2 cursor-pointer"
+        >
+          <Sparkles className="w-4 h-4" />
+          <span>
+            {claiming
+              ? 'Claiming Duo Chest...'
+              : `Claim Duo Raid Chest (+${rewardXp} XP · +${rewardPoints} pts)`}
+          </span>
+        </TactileButton>
+      )}
     </section>
   );
 };

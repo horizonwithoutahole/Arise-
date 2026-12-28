@@ -39,8 +39,15 @@ export interface RecurringHabit {
   customDays: number[]; // 0=Sun..6=Sat
   shiftPolicy: HabitShiftPolicy;
   timeOfDay?: HabitTimeOfDay;
+  triggerCue?: string; // e.g. "After morning coffee", "After shift handover"
   paused: boolean;
   createdAt: string;
+}
+
+export function getNextTimeOfDay(current?: HabitTimeOfDay): HabitTimeOfDay {
+  const order: HabitTimeOfDay[] = ['morning', 'afternoon', 'evening', 'anytime'];
+  const idx = order.indexOf(current ?? 'anytime');
+  return order[(idx + 1) % order.length];
 }
 
 export const DAY_OF_WEEK_LABELS: Array<{ day: number; short: string; label: string }> = [
@@ -361,5 +368,77 @@ export function computeGoalUnitProgress(goal: Pick<Goal, 'unitLabel' | 'targetUn
     remainingUnits,
     percent,
     quickDeltas,
+  };
+}
+
+export interface HabitWeeklyItemReview {
+  habit: RecurringHabit;
+  completedDays: number;
+  missedDays: number;
+  dueDays: number;
+  streak: number;
+  ratePct: number;
+  status: 'stuck' | 'steady' | 'slipping';
+  suggestedTweak: string;
+}
+
+export interface WeeklyHabitReviewSummary {
+  stuck: HabitWeeklyItemReview[];
+  slipping: HabitWeeklyItemReview[];
+  totalActive: number;
+  overallRatePct: number;
+}
+
+export function computeWeeklyHabitReview(
+  habits: RecurringHabit[],
+  tasks: DailyTask[],
+  rota: ShiftRotaState,
+  goals: Goal[],
+  todayKey: string
+): WeeklyHabitReviewSummary {
+  const active = habits.filter((h) => !h.paused);
+  const items: HabitWeeklyItemReview[] = active.map((habit) => {
+    const hist = computeHabit7DayHistory(habit, tasks, todayKey, rota, goals);
+    const missedDays = hist.days.filter((d) => d.state === 'missed').length;
+    const dueDays = hist.completedInWindow + missedDays;
+    const ratePct = dueDays > 0 ? Math.round((hist.completedInWindow / dueDays) * 100) : 100;
+    const status: HabitWeeklyItemReview['status'] =
+      missedDays >= 2 ? 'slipping' : ratePct >= 70 && hist.completedInWindow > 0 ? 'stuck' : 'steady';
+
+    let suggestedTweak = 'Keep current rhythm';
+    if (status === 'slipping') {
+      if ((habit.estimatedMinutes ?? 15) > 10 || habit.difficulty !== 'E') {
+        suggestedTweak = 'Shrink to a 5–10m starter (E-Rank) until consistent';
+      } else if (habit.shiftPolicy === 'always') {
+        suggestedTweak = 'Switch shift policy to Skip 24h Call · Light Post-call';
+      } else if (!habit.triggerCue) {
+        suggestedTweak = 'Attach a concrete trigger cue (e.g. right after coffee)';
+      } else {
+        suggestedTweak = 'Move to an easier time-of-day slot';
+      }
+    } else if (hist.streak >= 7 && habit.difficulty === 'E') {
+      suggestedTweak = '7d+ streak — ready to level up to D-Rank';
+    }
+
+    return {
+      habit,
+      completedDays: hist.completedInWindow,
+      missedDays,
+      dueDays,
+      streak: hist.streak,
+      ratePct,
+      status,
+      suggestedTweak,
+    };
+  });
+
+  const totalDone = items.reduce((s, i) => s + i.completedDays, 0);
+  const totalDue = items.reduce((s, i) => s + i.dueDays, 0);
+
+  return {
+    stuck: items.filter((i) => i.status === 'stuck'),
+    slipping: items.filter((i) => i.status === 'slipping'),
+    totalActive: active.length,
+    overallRatePct: totalDue > 0 ? Math.round((totalDone / totalDue) * 100) : 100,
   };
 }

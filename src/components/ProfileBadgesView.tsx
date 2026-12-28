@@ -81,6 +81,11 @@ import {
   MOBILE_NAV_STYLE_OPTIONS,
   MobileNavStyle,
 } from './CommandNavigation';
+import {
+  loadUserAIMemory,
+  saveUserAIMemory,
+  UserAIContextMemory,
+} from '../lib/aiMemory';
 
 interface ProfileBadgesViewProps {
   profile: HunterProfile;
@@ -193,6 +198,11 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
   const [newPartnerTask, setNewPartnerTask] = useState('');
   const [savingPartnerBank, setSavingPartnerBank] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => isSystemSoundEnabled());
+  const [aiMemory, setAiMemory] = useState<UserAIContextMemory>(() => loadUserAIMemory());
+
+  const updateAiMemory = (patch: Partial<UserAIContextMemory>) => {
+    setAiMemory((prev) => saveUserAIMemory({ ...prev, ...patch }));
+  };
 
   useEffect(() => {
     let active = true;
@@ -1152,6 +1162,83 @@ export const ProfileBadgesView: React.FC<ProfileBadgesViewProps> = ({
                 );
               })}
             </div>
+          </section>
+
+          {/* AI Context Memory (Energy Window, Session Length, Shift Fatigue Rule) */}
+          <section className="border-t border-slate-800/75 pt-6 space-y-4">
+            <div>
+              <h3 className="font-display text-base font-semibold text-slate-100">
+                AI Context Memory
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Shared automatically with Goal Architect, Habit Coach, and Daily Co-Pilot.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <label className="text-xs text-slate-400" htmlFor="ai-mem-session">
+                  Preferred session length
+                </label>
+                <select
+                  id="ai-mem-session"
+                  value={aiMemory.preferredSessionMinutes}
+                  onChange={(e) =>
+                    updateAiMemory({ preferredSessionMinutes: Number(e.target.value) || 30 })
+                  }
+                  className="system-select w-full min-h-[40px] px-3 text-xs"
+                >
+                  <option value={15}>15 min (sprint)</option>
+                  <option value={25}>25 min (Pomodoro)</option>
+                  <option value={30}>30 min (balanced)</option>
+                  <option value={45}>45 min (deep block)</option>
+                  <option value={60}>60 min (extended)</option>
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs text-slate-400" htmlFor="ai-mem-energy">
+                  Best energy window
+                </label>
+                <select
+                  id="ai-mem-energy"
+                  value={aiMemory.bestEnergyWindow}
+                  onChange={(e) =>
+                    updateAiMemory({
+                      bestEnergyWindow: e.target.value as UserAIContextMemory['bestEnergyWindow'],
+                    })
+                  }
+                  className="system-select w-full min-h-[40px] px-3 text-xs"
+                >
+                  <option value="morning">Morning</option>
+                  <option value="afternoon">Afternoon</option>
+                  <option value="evening">Evening</option>
+                  <option value="flexible">Flexible / shifts vary</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs text-slate-400" htmlFor="ai-mem-shift-note">
+                Shift &amp; fatigue rule
+              </label>
+              <input
+                id="ai-mem-shift-note"
+                type="text"
+                maxLength={180}
+                value={aiMemory.shiftFatigueNote}
+                onChange={(e) => updateAiMemory({ shiftFatigueNote: e.target.value })}
+                placeholder="e.g., Keep post-call days under 20m light review"
+                className="system-input w-full min-h-[40px] px-3 text-xs"
+              />
+            </div>
+
+            {aiMemory.habitFrictionLog.length > 0 && (
+              <p className="text-[11px] text-slate-400">
+                Learned from {aiMemory.habitFrictionLog.length} recent habit check-in
+                {aiMemory.habitFrictionLog.length === 1 ? '' : 's'}.
+              </p>
+            )}
           </section>
 
           {/* Mobile-only Navigation Style Preferences */}

@@ -29,8 +29,10 @@ import {
 } from '../lib/systemEngine';
 import {
   computeHabit7DayHistory,
+  computeWeeklyHabitReview,
   DAY_OF_WEEK_LABELS,
   formatHabitScheduleLabel,
+  getNextTimeOfDay,
   HABIT_SCHEDULE_LABELS,
   HABIT_SHIFT_POLICY_LABELS,
   HABIT_TIME_OF_DAY_LABELS,
@@ -42,6 +44,13 @@ import {
   sanitizeHabitId,
   shouldHabitRunOnDate,
 } from '../lib/habits';
+import {
+  FRICTION_REASON_META,
+  getHabitTriggerCue,
+  HabitFrictionReason,
+  recordHabitFriction,
+  setHabitTriggerCue,
+} from '../lib/aiMemory';
 import { ShiftRotaState } from '../lib/shiftRotaEngine';
 import { SharedPartnerItem } from '../lib/partnerStore';
 import { addDaysToDateKey } from '../lib/goalRescheduleUtils';
@@ -132,7 +141,13 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
   const [customDays, setCustomDays] = useState<number[]>([1, 2, 3, 4, 5]);
   const [shiftPolicy, setShiftPolicy] = useState<HabitShiftPolicy>('light_on_post_call');
   const [timeOfDay, setTimeOfDay] = useState<HabitTimeOfDay>('anytime');
+  const [triggerCue, setTriggerCue] = useState<string>('');
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showWeeklyReview, setShowWeeklyReview] = useState(false);
+  const [frictionPickByHabit, setFrictionPickByHabit] = useState<
+    Record<string, HabitFrictionReason>
+  >({});
+  const [dismissedFollowUpIds, setDismissedFollowUpIds] = useState<string[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const [completingHabitId, setCompletingHabitId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -225,6 +240,12 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
     return { dueCount, doneCount };
   }, [activeHabits, todayTaskByHabitId, effectiveToday, rota, goals, sharedHabits, currentUid]);
 
+  // Weekly Habit Review (stuck vs slipping + 1 concrete tweak)
+  const weeklyReview = useMemo(
+    () => computeWeeklyHabitReview(habits, tasks, rota, goals, effectiveToday),
+    [habits, tasks, rota, goals, effectiveToday]
+  );
+
   // Group active habits (personal + shared) by Time of Day (skipping empty groups)
   const groupedActiveHabits = useMemo(() => {
     return HABIT_TIME_OF_DAY_ORDER.map((slot) => ({
@@ -250,6 +271,7 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
     setCustomDays([1, 2, 3, 4, 5]);
     setShiftPolicy('light_on_post_call');
     setTimeOfDay('anytime');
+    setTriggerCue('');
     setShowAdvanced(false);
     setErrorMsg(null);
   };
@@ -271,6 +293,7 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
     setCustomDays(habit.customDays.length > 0 ? [...habit.customDays] : [1, 2, 3, 4, 5]);
     setShiftPolicy(habit.shiftPolicy);
     setTimeOfDay(habit.timeOfDay ?? 'anytime');
+    setTriggerCue(habit.triggerCue || getHabitTriggerCue(habit.id) || '');
     setShowAdvanced(Boolean(habit.primaryStat || habit.estimatedMinutes));
     setErrorMsg(null);
     setShowForm(true);
@@ -339,6 +362,7 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
       customDays: scheduleMode === 'custom' ? customDays : [],
       shiftPolicy,
       timeOfDay,
+      ...(triggerCue.trim() ? { triggerCue: triggerCue.trim().slice(0, 80) } : {}),
       paused: existing ? existing.paused : false,
       createdAt: existing ? existing.createdAt : new Date().toISOString(),
     };
@@ -346,6 +370,7 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
     setErrorMsg(null);
     setIsSaving(true);
     try {
+      setHabitTriggerCue(habit.id, triggerCue);
       await onSaveHabit(habit);
       resetForm();
       setShowForm(false);
@@ -380,6 +405,31 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
     const linkedGoal =
       habit.questType === 'main' ? goals.find((g) => g.id === habit.goalId) : undefined;
     const history = computeHabit7DayHistory(habit, tasks, effectiveToday, rota, goals);
+    const missedIn7d = history.days.filter((d) => d.state === 'missed').length;
+    const showSlipFollowUp =
+      !habit.paused && missedIn7d >= 2 && !dismissedFollowUpIds.includes(habit.id);
+    const selectedFriction = frictionPickByHabit[habit.id];
+    const canAutoScale = !habit.paused && history.streak >= 7 && habit.difficulty === 'E';
+
+    const applyFrictionFix = async (reason: HabitFrictionReason) => {
+      recordHabitFriction({
+        habitId: habit.id,
+        habitTitle: habit.title,
+        reason,
+        dateKey: effectiveToday,
+        appliedFix: FRICTION_REASON_META[reason].suggestedFixLabel,
+      });
+      if (reason === 'too_big') {
+        await onSaveHabit({ ...habit, estimatedMinutes: 10, difficulty: 'E' });
+      } else if (reason === 'too_tired') {
+        await onSaveHabit({ ...habit, shiftPolicy: 'light_on_post_call' });
+      } else if (reason === 'wrong_time') {
+        await onSaveHabit({ ...habit, timeOfDay: getNextTimeOfDay(habit.timeOfDay) });
+      } else if (reason === 'forgot') {
+        openEditForm(habit);
+      }
+      setDismissedFollowUpIds((prev) => [...prev, habit.id]);
+    };
 
     return (
       <div
@@ -463,6 +513,14 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
                   <span>{habit.estimatedMinutes}m</span>
                 </>
               )}
+              {(habit.triggerCue || getHabitTriggerCue(habit.id)) && (
+                <>
+                  <span>·</span>
+                  <span className="font-sans text-emerald-300/85 truncate max-w-[150px]">
+                    {habit.triggerCue || getHabitTriggerCue(habit.id)}
+                  </span>
+                </>
+              )}
               {linkedGoal && (
                 <>
                   <span>·</span>
@@ -508,6 +566,79 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
                     </span>
                   </div>
                 ))}
+              </div>
+            )}
+
+            {/* Adaptive Auto-Scale Suggestion (7d+ streak at E-Rank) */}
+            {canAutoScale && (
+              <div className="pt-1 flex flex-wrap items-center gap-2 text-[11px]">
+                <span className="text-emerald-300 font-medium">
+                  {history.streak}d streak — ready to scale up?
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void onSaveHabit({ ...habit, difficulty: 'D' })}
+                  className="px-2 py-0.5 rounded-full border border-emerald-400/45 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/20 font-medium cursor-pointer transition-colors"
+                >
+                  Level up to D-Rank
+                </button>
+              </div>
+            )}
+
+            {/* Smart 2-Miss Follow-Up ("Why did this slip?" + 1-tap fix) */}
+            {showSlipFollowUp && (
+              <div className="mt-2 pt-2 border-t border-slate-800/70 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-amber-300">
+                    Missed {missedIn7d}× this week — what got in the way?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setDismissedFollowUpIds((prev) => [...prev, habit.id])}
+                    className="text-[10px] text-slate-400 hover:text-slate-200 cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(['too_tired', 'wrong_time', 'too_big', 'forgot'] as HabitFrictionReason[]).map(
+                    (reason) => {
+                      const active = selectedFriction === reason;
+                      return (
+                        <button
+                          key={reason}
+                          type="button"
+                          onClick={() => {
+                            setFrictionPickByHabit((prev) => ({ ...prev, [habit.id]: reason }));
+                            recordHabitFriction({
+                              habitId: habit.id,
+                              habitTitle: habit.title,
+                              reason,
+                              dateKey: effectiveToday,
+                            });
+                          }}
+                          className={cn(
+                            'px-2 py-1 rounded-full text-[11px] border transition-colors cursor-pointer',
+                            active
+                              ? 'border-sky-400/60 bg-sky-500/15 text-sky-100'
+                              : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-600'
+                          )}
+                        >
+                          {FRICTION_REASON_META[reason].label}
+                        </button>
+                      );
+                    }
+                  )}
+                </div>
+                {selectedFriction && (
+                  <button
+                    type="button"
+                    onClick={() => void applyFrictionFix(selectedFriction)}
+                    className="mt-1 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-sky-400/15 border border-sky-400/45 text-[11px] font-semibold text-sky-100 hover:bg-sky-400/25 cursor-pointer transition-colors"
+                  >
+                    <span>Apply fix: {FRICTION_REASON_META[selectedFriction].suggestedFixLabel}</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -780,6 +911,59 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
         </div>
       )}
 
+      {/* Weekly Habit Review Summary */}
+      {weeklyReview.totalActive > 0 && (
+        <div className="border-t border-slate-800/70 pt-3">
+          <button
+            type="button"
+            onClick={() => setShowWeeklyReview((v) => !v)}
+            aria-expanded={showWeeklyReview}
+            className="w-full flex items-center justify-between gap-2 text-left text-xs cursor-pointer group"
+          >
+            <span className="text-slate-300 group-hover:text-white transition-colors font-medium">
+              Weekly Habit Review ·{' '}
+              <span className="font-mono text-sky-300 tabular-nums">
+                {weeklyReview.overallRatePct}% 7d rate
+              </span>
+              {weeklyReview.slipping.length > 0 && (
+                <span className="text-amber-300 ml-1.5">
+                  · {weeklyReview.slipping.length} slipping
+                </span>
+              )}
+            </span>
+            <span className="text-[11px] text-slate-400">
+              {showWeeklyReview ? 'Hide' : 'View'}
+            </span>
+          </button>
+
+          {showWeeklyReview && (
+            <div className="mt-3 space-y-2.5 text-xs">
+              {weeklyReview.stuck.length > 0 && (
+                <p className="text-slate-300">
+                  <span className="text-emerald-300 font-semibold">Sticking:</span>{' '}
+                  {weeklyReview.stuck.map((s) => `${s.habit.title} (${s.ratePct}%)`).join(', ')}
+                </p>
+              )}
+              {weeklyReview.slipping.length > 0 ? (
+                <div className="space-y-1.5">
+                  <p className="text-amber-300 font-semibold">Slipping — suggested tweaks:</p>
+                  <ul className="space-y-1 pl-3 border-l border-amber-500/35">
+                    {weeklyReview.slipping.map((item) => (
+                      <li key={item.habit.id} className="text-slate-300">
+                        <strong className="text-slate-100">{item.habit.title}</strong>:{' '}
+                        <span className="text-slate-400">{item.suggestedTweak}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : (
+                <p className="text-slate-400">No slipping habits this week. Keep the rhythm steady.</p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Create / Edit Form */}
       {showForm && (
         <form
@@ -843,8 +1027,40 @@ export const RecurringHabitsModal: React.FC<RecurringHabitsModalProps> = ({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="e.g., 30 Anki cards, Drink 2L water, 15m mobility"
-              className="w-full min-h-[44px] rounded-xl border border-slate-800 bg-slate-900/90 px-3.5 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-400/60"
+              className="system-input w-full min-h-[44px] px-3.5"
             />
+          </div>
+
+          {/* Adaptive Starter Preset & Trigger Cue */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <label className="text-xs text-slate-400" htmlFor="habit-trigger-cue">
+                Trigger cue (optional)
+              </label>
+              <input
+                id="habit-trigger-cue"
+                type="text"
+                maxLength={80}
+                value={triggerCue}
+                onChange={(e) => setTriggerCue(e.target.value)}
+                placeholder="e.g., After morning shift, After coffee"
+                className="system-input w-full min-h-[40px] px-3 text-xs"
+              />
+            </div>
+
+            <div className="space-y-1.5 flex flex-col justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setEstimatedMinutes('5');
+                  setDifficulty('E');
+                  setShiftPolicy('light_on_post_call');
+                }}
+                className="btn-secondary min-h-[40px] px-3.5 text-xs text-emerald-200 border-emerald-400/35 cursor-pointer text-center"
+              >
+                Start Tiny (5m · E-Rank · Shift-Safe)
+              </button>
+            </div>
           </div>
 
           {/* Time of Day Grouping Selector */}

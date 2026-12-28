@@ -629,7 +629,6 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
                 { id: 'all', label: 'All', count: totalPending },
                 { id: 'main', label: 'Main', count: regularMainQuests.length },
                 { id: 'side', label: 'Side', count: regularSideQuests.length },
-                { id: 'habit', label: 'Habits', count: pendingHabitQuests.length },
               ] as const
             ).map((opt) => {
               const active = filterMode === opt.id;
@@ -641,22 +640,14 @@ export const QuestBoardSection: React.FC<QuestBoardSectionProps> = ({
                   aria-selected={active}
                   onClick={() => setFilterMode(opt.id)}
                   className={`relative min-h-[32px] px-2 sm:px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
-                    active
-                      ? opt.id === 'habit'
-                        ? 'text-emerald-100'
-                        : 'text-sky-100'
-                      : 'text-slate-400 hover:text-slate-200'
+                    active ? 'text-sky-100' : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
                   {active && (
                     <motion.span
                       layoutId={`${layoutIdPrefix}-quest-filter`}
                       transition={{ type: 'spring', stiffness: 450, damping: 35 }}
-                      className={`absolute inset-0 rounded-lg border ${
-                        opt.id === 'habit'
-                          ? 'bg-emerald-500/20 border-emerald-400/40'
-                          : 'bg-sky-500/18 border-sky-400/35'
-                      }`}
+                      className="absolute inset-0 rounded-lg border bg-sky-500/18 border-sky-400/35"
                       aria-hidden="true"
                     />
                   )}

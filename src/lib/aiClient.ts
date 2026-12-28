@@ -9,6 +9,7 @@ import {
   WeeklyEvaluationAIOutput,
   WeeklyEvaluationStats,
 } from './systemEngine';
+import { formatAIMemorySummary } from './aiMemory';
 import {
   ClarifyQuestion,
   GoalFactAssumption,
@@ -360,6 +361,10 @@ export function buildCompactAIContext(params: {
     const line = `${day}: ${entry.completed}/${entry.total} done, net ${entry.xpNet >= 0 ? '+' : ''}${entry.xpNet} XP`;
     return line.slice(0, 200);
   });
+  const memoryLine = formatAIMemorySummary();
+  if (memoryLine) {
+    recentLogs.unshift(`User preferences: ${memoryLine}`.slice(0, 200));
+  }
 
   return {
     goalTitle,

@@ -7,6 +7,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  Sparkles,
   SunMedium,
   Target,
   Users,
@@ -96,6 +97,8 @@ interface CommandNavigationProps {
   activeTab: CommandTab;
   onSelectTab: (tab: CommandTab) => void;
   onOpenNewGoal: () => void;
+  onOpenQuickAdd?: () => void;
+  onOpenCoPilot?: () => void;
   hunterName: string;
   hunterRank: HunterRank;
   hunterLevel: number;
@@ -169,6 +172,8 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
   activeTab,
   onSelectTab,
   onOpenNewGoal,
+  onOpenQuickAdd,
+  onOpenCoPilot,
   hunterName,
   hunterRank,
   hunterLevel,
@@ -351,19 +356,35 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
         <div className="p-2.5 border-t border-slate-800/65 space-y-2 shrink-0">
           <motion.button
             type="button"
-            whileHover={{ scale: 1.02 }}
             whileTap={{ scale: 0.96 }}
             transition={snappySpring}
-            onClick={onOpenNewGoal}
-            title={!isExpanded ? 'New Goal' : undefined}
+            onClick={onOpenQuickAdd ?? onOpenNewGoal}
+            title={!isExpanded ? 'Quick Add' : undefined}
             className={cn(
-              'w-full min-h-[42px] rounded-xl system-btn-primary text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer overflow-hidden whitespace-nowrap',
+              'w-full min-h-[42px] btn-primary text-xs flex items-center justify-center gap-2 cursor-pointer overflow-hidden whitespace-nowrap',
               isExpanded ? 'px-3.5' : 'px-0'
             )}
           >
             <Plus className="w-4 h-4 shrink-0" />
-            {isExpanded && <span className="whitespace-nowrap">New Goal</span>}
+            {isExpanded && <span className="whitespace-nowrap">Quick Add</span>}
           </motion.button>
+
+          {onOpenCoPilot && (
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.96 }}
+              transition={snappySpring}
+              onClick={onOpenCoPilot}
+              title={!isExpanded ? 'AI Co-Pilot' : undefined}
+              className={cn(
+                'w-full min-h-[38px] btn-secondary text-xs flex items-center justify-center gap-2 cursor-pointer overflow-hidden whitespace-nowrap',
+                isExpanded ? 'px-3.5' : 'px-0'
+              )}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+              {isExpanded && <span className="whitespace-nowrap">AI Co-Pilot</span>}
+            </motion.button>
+          )}
 
           {onToggleAutoCollapse && (
             <motion.button
@@ -456,7 +477,29 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
               ARISE
             </span>
           </button>
-          {mobileTopBarRight}
+          <div className="flex items-center gap-1.5">
+            {mobileTopBarRight}
+            {mobileNavStyle === 'bottom-bar' && onOpenCoPilot && (
+              <button
+                type="button"
+                onClick={onOpenCoPilot}
+                aria-label="Open AI Co-Pilot"
+                className="btn-secondary w-9 h-9 flex items-center justify-center cursor-pointer"
+              >
+                <Sparkles className="w-4 h-4 text-sky-300" />
+              </button>
+            )}
+            {mobileNavStyle === 'bottom-bar' && onOpenQuickAdd && (
+              <button
+                type="button"
+                onClick={onOpenQuickAdd}
+                aria-label="Quick add quest, habit, or goal"
+                className="btn-primary w-9 h-9 flex items-center justify-center cursor-pointer"
+              >
+                <Plus className="w-4 h-4 stroke-[2.4]" />
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
@@ -542,6 +585,52 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
                   className="fixed z-50 right-4 flex flex-col items-end gap-2"
                   style={{ bottom: 'calc(5.25rem + env(safe-area-inset-bottom, 0px))' }}
                 >
+                  {onOpenQuickAdd && (
+                    <motion.button
+                      key="orb-quick-add"
+                      type="button"
+                      onClick={() => {
+                        setFloatingOpen(false);
+                        onOpenQuickAdd();
+                      }}
+                      initial={{ opacity: 0, x: 18, scale: 0.88 }}
+                      animate={{ opacity: 1, x: 0, scale: 1 }}
+                      exit={{ opacity: 0, x: 12, scale: 0.9 }}
+                      transition={snappySpring}
+                      whileTap={{ scale: 0.94 }}
+                      className="arise-orb-tag group flex items-center gap-3 pl-4 pr-2 py-2 border border-sky-400/55 bg-[#0e192f]/96 text-sky-50 backdrop-blur-2xl shadow-[0_12px_32px_-8px_rgba(0,0,0,0.85)] cursor-pointer transition-colors"
+                    >
+                      <span className="text-xs font-semibold tracking-wide whitespace-nowrap">
+                        Quick Add
+                      </span>
+                      <span className="w-7 h-7 flex items-center justify-center shrink-0 rounded-sm rotate-45 bg-sky-400 text-slate-950">
+                        <Plus className="w-3.5 h-3.5 -rotate-45 stroke-[2.4]" />
+                      </span>
+                    </motion.button>
+                  )}
+                  {onOpenCoPilot && (
+                    <motion.button
+                      key="orb-copilot"
+                      type="button"
+                      onClick={() => {
+                        setFloatingOpen(false);
+                        onOpenCoPilot();
+                      }}
+                      initial={{ opacity: 0, x: 18, scale: 0.88 }}
+                      animate={{ opacity: 1, x: 0, scale: 1 }}
+                      exit={{ opacity: 0, x: 12, scale: 0.9 }}
+                      transition={{ ...snappySpring, delay: 0.02 }}
+                      whileTap={{ scale: 0.94 }}
+                      className="arise-orb-tag group flex items-center gap-3 pl-4 pr-2 py-2 border border-violet-400/45 bg-[#0d1126]/95 text-violet-100 backdrop-blur-2xl shadow-[0_12px_32px_-8px_rgba(0,0,0,0.85)] cursor-pointer transition-colors mb-1"
+                    >
+                      <span className="text-xs font-semibold tracking-wide whitespace-nowrap">
+                        AI Co-Pilot
+                      </span>
+                      <span className="w-7 h-7 flex items-center justify-center shrink-0 rounded-sm rotate-45 bg-violet-400/20 text-violet-200">
+                        <Sparkles className="w-3.5 h-3.5 -rotate-45" />
+                      </span>
+                    </motion.button>
+                  )}
                   {SIDEBAR_NAV_ITEMS.slice()
                     .reverse()
                     .map(({ id, label, Icon }, idx) => {
@@ -736,6 +825,36 @@ export const CommandNavigation: React.FC<CommandNavigationProps> = ({
                       </motion.button>
                     );
                   })}
+                  {(onOpenQuickAdd || onOpenCoPilot) && (
+                    <div className="col-span-2 pt-1.5 mt-1 border-t border-slate-800/80 grid grid-cols-2 gap-1.5">
+                      {onOpenQuickAdd && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFloatingOpen(false);
+                            onOpenQuickAdd();
+                          }}
+                          className="btn-primary min-h-[40px] px-3 text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Quick Add</span>
+                        </button>
+                      )}
+                      {onOpenCoPilot && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFloatingOpen(false);
+                            onOpenCoPilot();
+                          }}
+                          className="btn-secondary min-h-[40px] px-3 text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Sparkles className="w-3.5 h-3.5 text-sky-300" />
+                          <span>AI Co-Pilot</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </motion.nav>
               </>
             )}
