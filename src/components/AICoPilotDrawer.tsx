@@ -392,90 +392,69 @@ export const AICoPilotDrawer: React.FC<AICoPilotDrawerProps> = ({
                 <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
                   {messages.length === 0 ? (
                     <div className="space-y-4">
-                      <div className="rounded-2xl border border-slate-800/90 bg-[#0b1222] p-4 space-y-2">
-                        <p className="text-sm font-medium text-slate-100">
-                          Ready to organize your day and schedule.
+                      {/* Clean 1-tap workflows */}
+                      <div className="space-y-2">
+                        <p className="text-xs font-medium text-slate-400">
+                          Quick actions
                         </p>
-                        <p className="text-xs text-slate-400 leading-relaxed">
-                          Ask me to add quests, move tasks off call days, adjust tough habits, paint shifts, or split heavy study blocks. I always preview edits before applying them.
-                        </p>
-                      </div>
+                        <div className="grid grid-cols-1 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onTriggerDailyPlan();
+                            }}
+                            className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#0b1222]/80 hover:border-sky-400/45 px-3.5 py-2.5 text-left transition-colors cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <CalendarClock className="w-4 h-4 text-sky-300 shrink-0" />
+                              <span className="min-w-0">
+                                <span className="block text-xs font-semibold text-slate-100">Plan Today</span>
+                                <span className="block text-[11px] text-slate-400">Time-block quests around your shift</span>
+                              </span>
+                            </span>
+                          </button>
 
-                      {/* Quick 1-tap workflows */}
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onClose();
-                            onTriggerDailyPlan();
-                          }}
-                          className="min-h-[48px] rounded-xl border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/18 px-3 py-2.5 text-left transition-colors cursor-pointer"
-                        >
-                          <div className="flex items-center gap-1.5 text-xs font-semibold text-sky-200">
-                            <CalendarClock className="w-3.5 h-3.5" />
-                            <span>Plan Today</span>
-                          </div>
-                          <p className="text-[11px] text-slate-400 mt-0.5">
-                            Time-block around shift
-                          </p>
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onTriggerLightenDay();
+                            }}
+                            className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#0b1222]/80 hover:border-amber-400/45 px-3.5 py-2.5 text-left transition-colors cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <Feather className="w-4 h-4 text-amber-300 shrink-0" />
+                              <span className="min-w-0">
+                                <span className="block text-xs font-semibold text-slate-100">Lighten Day</span>
+                                <span className="block text-[11px] text-slate-400">Keep essentials for tired or post-call days</span>
+                              </span>
+                            </span>
+                          </button>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onClose();
-                            onTriggerLightenDay();
-                          }}
-                          className="min-h-[48px] rounded-xl border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/18 px-3 py-2.5 text-left transition-colors cursor-pointer"
-                        >
-                          <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-200">
-                            <Feather className="w-3.5 h-3.5" />
-                            <span>Lighten Day</span>
-                          </div>
-                          <p className="text-[11px] text-slate-400 mt-0.5">
-                            Tired or post-call triage
-                          </p>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onClose();
-                            onTriggerAutoSchedule();
-                          }}
-                          className="min-h-[48px] rounded-xl border border-violet-500/30 bg-violet-500/10 hover:bg-violet-500/18 px-3 py-2.5 text-left transition-colors cursor-pointer"
-                        >
-                          <div className="flex items-center gap-1.5 text-xs font-semibold text-violet-200">
-                            <Wand2 className="w-3.5 h-3.5" />
-                            <span>Auto-Schedule</span>
-                          </div>
-                          <p className="text-[11px] text-slate-400 mt-0.5">
-                            Optimize next 14 days
-                          </p>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDrawerTab('coach');
-                            void onRefreshCoachInsights();
-                          }}
-                          className="min-h-[48px] rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/18 px-3 py-2.5 text-left transition-colors cursor-pointer"
-                        >
-                          <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-200">
-                            <Sparkles className="w-3.5 h-3.5" />
-                            <span>Habit Coach</span>
-                          </div>
-                          <p className="text-[11px] text-slate-400 mt-0.5">
-                            14-day pattern fixes
-                          </p>
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onTriggerAutoSchedule();
+                            }}
+                            className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#0b1222]/80 hover:border-violet-400/45 px-3.5 py-2.5 text-left transition-colors cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <Wand2 className="w-4 h-4 text-violet-300 shrink-0" />
+                              <span className="min-w-0">
+                                <span className="block text-xs font-semibold text-slate-100">Auto-Schedule</span>
+                                <span className="block text-[11px] text-slate-400">Optimize tasks across the next 14 days</span>
+                              </span>
+                            </span>
+                          </button>
+                        </div>
                       </div>
 
                       {/* Conversational starter prompts */}
-                      <div className="space-y-2">
-                        <p className="text-[11px] font-medium text-slate-400 px-0.5">
-                          Or ask directly
+                      <div className="space-y-2 pt-2 border-t border-slate-800/70">
+                        <p className="text-xs font-medium text-slate-400">
+                          Or ask Co-Pilot directly
                         </p>
                         <div className="flex flex-wrap gap-2">
                           {[
@@ -581,7 +560,7 @@ export const AICoPilotDrawer: React.FC<AICoPilotDrawerProps> = ({
                                   applyingMsgId === msg.id ||
                                   (msg.selectedIndices?.length ?? 0) === 0
                                 }
-                                className="w-full min-h-[42px] rounded-xl bg-sky-400 hover:bg-sky-300 disabled:opacity-45 text-slate-950 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                                className="btn-primary w-full min-h-[42px] text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
                               >
                                 {applyingMsgId === msg.id ? (
                                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -683,14 +662,14 @@ export const AICoPilotDrawer: React.FC<AICoPilotDrawerProps> = ({
                       onChange={(e) => setInput(e.target.value)}
                       maxLength={500}
                       placeholder="Ask Co-Pilot to plan, move, or add anything..."
-                      className="flex-1 min-h-[44px] rounded-xl border border-slate-700/90 bg-[#0a1020] px-3.5 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-400/80"
+                      className="system-input flex-1 min-h-[44px] px-3.5"
                     />
 
                     <button
                       type="submit"
                       disabled={!input.trim() || sending}
                       aria-label="Send message"
-                      className="min-w-[44px] min-h-[44px] rounded-xl bg-sky-400 hover:bg-sky-300 disabled:opacity-40 text-slate-950 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                      className="btn-primary min-w-[44px] min-h-[44px] flex items-center justify-center cursor-pointer shrink-0"
                     >
                       <Send className="w-4 h-4" />
                     </button>
@@ -713,7 +692,7 @@ export const AICoPilotDrawer: React.FC<AICoPilotDrawerProps> = ({
                     type="button"
                     onClick={() => void onRefreshCoachInsights()}
                     disabled={coachLoading}
-                    className="min-h-[38px] px-3 rounded-xl border border-slate-700 bg-[#0b1222] hover:border-violet-400/50 text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                    className="btn-secondary min-h-[38px] px-3.5 text-xs inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${coachLoading ? 'animate-spin' : ''}`} />
                     <span>Refresh</span>

@@ -102,6 +102,7 @@ import {
   backfillAttributesFromHistory,
   BADGE_CATALOG,
   calculateTaskReward,
+  computeActiveEquipmentBonuses,
   createInitialAttributes,
   DailyTask,
   DIFFICULTY_TABLE,
@@ -497,6 +498,7 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('today');
   const [todaySubTab, setTodaySubTab] = useState<'quests' | 'habits'>('quests');
+  const [goalsHubTab, setGoalsHubTab] = useState<'goals' | 'habits'>('goals');
   const [lightenDayOpen, setLightenDayOpen] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [coPilotOpen, setCoPilotOpen] = useState(false);
@@ -2213,6 +2215,9 @@ export default function App() {
       profile.currentStreak,
       isPenaltyActive
     );
+    const equipBonuses = computeActiveEquipmentBonuses(profile, goals);
+    const gearBonusXp = Math.round(xp * (equipBonuses.xpBonusPercent / 100));
+    const gearBonusPts = equipBonuses.bonusRewardPoints;
 
     const parentGoal = goals.find((g) => g.id === task.goalId);
     const goalCompletesNow = Boolean(
@@ -2227,8 +2232,8 @@ export default function App() {
         t.id !== task.id
     ).length;
 
-    let bonusXp = 0;
-    let bonusPts = 0;
+    let bonusXp = gearBonusXp;
+    let bonusPts = gearBonusPts;
     let nextStreak = profile.currentStreak;
     let nextLastActive = profile.lastActiveDate;
 
@@ -2240,11 +2245,25 @@ export default function App() {
     ) {
       nextStreak = profile.currentStreak + 1;
       nextLastActive = todayKey;
-      bonusXp = 100;
-      bonusPts = 30;
+      bonusXp += 100;
+      bonusPts += 30;
     } else if (profile.lastActiveDate !== todayKey && profile.currentStreak === 0) {
       nextStreak = 1;
       nextLastActive = todayKey;
+    }
+
+    // Milestone Reward Point Automation (goal completion or 7-day streak multiple)
+    const hitStreakMilestone =
+      nextStreak > profile.currentStreak && nextStreak > 0 && nextStreak % 7 === 0;
+    if (goalCompletesNow || hitStreakMilestone) {
+      bonusPts += 25;
+      showToast(
+        'Milestone Bonus',
+        goalCompletesNow
+          ? `+25 Reward Shop pts for completing "${parentGoal?.title}"!`
+          : `+25 Reward Shop pts for reaching a ${nextStreak}-day streak!`,
+        'info'
+      );
     }
 
     let nextPenalty = profile.penalty;
@@ -3764,6 +3783,45 @@ export default function App() {
     }
     await handleCompleteTask(materialized);
   };
+
+    const DUO_CLAIM_KEY = 'arise_duo_boss_claimed_week_v1';
+    const currentBossWeekKey = computeWeeklyBossState(profile, tasks, todayKey).weekKey;
+    const isDuoBossClaimed = (() => {
+      try {
+        return localStorage.getItem(DUO_CLAIM_KEY) === currentBossWeekKey;
+      } catch {
+        return false;
+      }
+    })();
+
+    const handleClaimDuoBossReward = async () => {
+      if (isDuoBossClaimed) return;
+      const duoXp = 180;
+      const duoPts = 60;
+      const nextProfile: CloudHunterProfile = {
+        ...profile,
+        totalXp: profile.totalXp + duoXp,
+        rewardPoints: profile.rewardPoints + duoPts,
+      };
+      nextProfile.unlockedBadgeIds = evaluateUnlockedBadges(nextProfile);
+      try {
+        localStorage.setItem(DUO_CLAIM_KEY, currentBossWeekKey);
+      } catch {
+        // ignore
+      }
+      if (isCloudMode && user) {
+        await updateCloudProgression(user.uid, nextProfile);
+      } else {
+        commitLocalSnapshot((prev) => ({ ...prev, profile: nextProfile }));
+      }
+      notify({
+        type: 'quest_complete',
+        stamp: 'DUO RAID CLEARED',
+        title: `Monarch's Vanguard Defeated`,
+        body: `Duo raid chest claimed! +${duoXp} XP and +${duoPts} Reward Shop pts awarded.`,
+        stats: { xp: duoXp, points: duoPts },
+      });
+    };
 
   const handleClaimWeeklyBossReward = async () => {
     const state = computeWeeklyBossState(profile, tasks, todayKey);
@@ -5575,6 +5633,11 @@ export default function App() {
           activeTab={activeTab}
           onSelectTab={setActiveTab}
           onOpenNewGoal={() => setPlannerOpen(true)}
+          onOpenQuickAdd={() => setQuickAddOpen(true)}
+          onOpenCoPilot={() => {
+            setCoPilotInitialMode('chat');
+            setCoPilotOpen(true);
+          }}
           hunterName={profile.displayName}
           hunterRank={getRankFromXp(profile.totalXp).rank}
           hunterLevel={getLevelProgress(profile.totalXp).level}
@@ -5637,10 +5700,6 @@ export default function App() {
                 const rankInfo = getRankFromXp(profile.totalXp);
                 const selectedAvail = computeDayAvailability({ dateKey: selectedDate, rota });
                 const shiftDef = resolveShiftDef(rota.settings, selectedAvail.shiftType);
-                const activeCoachNudge =
-                  dismissedCoachDate === todayKey
-                    ? null
-                    : coachInsights.find((ins) => !appliedCoachInsightIds.includes(ins.id)) ?? null;
 
                 return (
                   <motion.div
@@ -5648,145 +5707,50 @@ export default function App() {
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0, transition: tabEnterTransition }}
                     exit={{ opacity: 0, y: -6, transition: tabExitTransition }}
-                    className="max-w-[1320px] mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-36 md:pb-24 space-y-4"
+                    className="max-w-[1320px] mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-24 md:pb-16 space-y-5"
                   >
-                    {/* Compact Today Header */}
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <h1 className="font-display text-2xl font-bold text-slate-50 tracking-tight leading-tight">
-                          Today
-                        </h1>
-                        <p className="text-xs text-slate-400 truncate mt-0.5 tabular-nums">
-                          {shiftDef.isUnknown
-                            ? `${todayCompletedCount}/${todayAllTasks.length} completed · ${profile.currentStreak}d streak`
-                            : `${shiftDef.label} · ${Math.round((selectedAvail.remainingMinutes / 60) * 10) / 10}h free`}
-                        </p>
-                      </div>
+                    {/* Clean Today Header + Slim Inline XP Hairline */}
+                    <div className="space-y-3">
+                      <div className="flex items-end justify-between gap-3">
+                        <div className="min-w-0">
+                          <h1 className="font-display text-2xl font-bold text-slate-50 tracking-tight leading-tight">
+                            Today
+                          </h1>
+                          <p className="text-xs text-slate-400 truncate mt-0.5 tabular-nums">
+                            {shiftDef.isUnknown
+                              ? `${todayCompletedCount}/${todayAllTasks.length} completed · ${profile.currentStreak}d streak`
+                              : `${shiftDef.label} · ${Math.round((selectedAvail.remainingMinutes / 60) * 10) / 10}h free`}
+                          </p>
+                        </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          onClick={() => void handleGenerateDailyPlan()}
-                          disabled={dailyPlanLoading}
-                          className="min-h-[40px] px-3 rounded-xl border border-sky-400/40 bg-sky-500/12 hover:bg-sky-500/20 disabled:opacity-50 text-sky-100 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                          onClick={() => {
+                            setProfileHubTab('status');
+                            setActiveTab('profile');
+                          }}
+                          className="inline-flex items-center gap-2 text-xs tabular-nums text-slate-300 hover:text-white transition-colors cursor-pointer shrink-0 pb-0.5"
                         >
-                          {dailyPlanLoading ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                          ) : (
-                            <CalendarClock className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-                          )}
-                          <span>{dailyPlanLoading ? 'Planning...' : 'Plan Today'}</span>
-                        </button>
-
-                        {todayPendingTasks.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setLightenDayOpen(true)}
-                            title="Lighten today for tired or post-call days"
-                            className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                              todayAvailability.isPostCall ||
-                              todayAvailability.shiftType === 'call_24h' ||
-                              todayAvailability.shiftType === 'night'
-                                ? 'border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/22'
-                                : 'border-slate-800 bg-slate-900/80 text-slate-200 hover:border-sky-400/45'
-                            }`}
-                          >
-                            <Feather className="w-3.5 h-3.5 shrink-0" />
-                            <span className="hidden sm:inline">Lighten</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Single Compact XP & Streak Strip (taps through to Profile Status) */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setProfileHubTab('status');
-                        setActiveTab('profile');
-                      }}
-                      className="w-full text-left rounded-xl border border-slate-800/85 bg-[#080e1c] hover:border-sky-400/35 px-3.5 py-2.5 transition-colors cursor-pointer space-y-2"
-                    >
-                      <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="font-mono font-bold text-sky-300">
+                          <span className="font-mono font-semibold text-sky-300">
                             Lv. {levelProg.level}
                           </span>
                           <span className="text-slate-600" aria-hidden="true">·</span>
-                          <span className="font-medium text-slate-200 truncate">
-                            {rankInfo.rank}-Rank
-                          </span>
+                          <span>{rankInfo.rank}-Rank</span>
                           <span className="text-slate-600" aria-hidden="true">·</span>
                           <span className="inline-flex items-center gap-1 text-amber-300 font-mono">
                             <Flame className="w-3 h-3" />
                             {profile.currentStreak}d
                           </span>
-                        </div>
-                        <div className="flex items-center gap-1.5 text-slate-400 shrink-0">
-                          <span className="font-mono text-[11px]">
-                            {todayCompletedCount}/{todayAllTasks.length} done
-                          </span>
-                          <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
-                        </div>
+                        </button>
                       </div>
-                      <div className="h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden">
+
+                      <div className="h-1 w-full rounded-full bg-slate-800/80 overflow-hidden">
                         <div
-                          className="h-full rounded-full bg-gradient-to-r from-sky-400 to-violet-400 transition-all duration-300"
+                          className="h-full rounded-full system-gradient-bar transition-all duration-300"
                           style={{ width: `${Math.min(100, Math.max(4, levelProg.progressPercent))}%` }}
                         />
                       </div>
-                    </button>
-
-                    {/* Optional Single Subtle Proactive AI Coach Nudge */}
-                    {activeCoachNudge && (
-                      <div className="rounded-xl border border-violet-500/30 bg-violet-500/8 px-3.5 py-3 flex items-start justify-between gap-3">
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex items-center gap-1.5 text-xs font-semibold text-violet-200">
-                            <Sparkles className="w-3.5 h-3.5 text-violet-300 shrink-0" />
-                            <span className="truncate">{activeCoachNudge.title}</span>
-                          </div>
-                          <p className="text-xs text-slate-300 leading-snug">
-                            {activeCoachNudge.observation}
-                          </p>
-                          <div className="flex items-center gap-2 pt-1">
-                            {activeCoachNudge.fixAction ? (
-                              <button
-                                type="button"
-                                onClick={() => void handleApplyCoachInsight(activeCoachNudge)}
-                                className="min-h-[34px] px-3 rounded-lg bg-violet-400 hover:bg-violet-300 text-slate-950 text-xs font-semibold transition-colors cursor-pointer"
-                              >
-                                {activeCoachNudge.fixAction.label || 'Apply Fix'}
-                              </button>
-                            ) : null}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCoPilotInitialMode('coach');
-                                setCoPilotOpen(true);
-                              }}
-                              className="min-h-[34px] px-2.5 rounded-lg text-xs font-medium text-violet-200 hover:text-white transition-colors cursor-pointer"
-                            >
-                              View Coach
-                            </button>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          aria-label="Dismiss coach nudge"
-                          onClick={() => {
-                            setDismissedCoachDate(todayKey);
-                            try {
-                              localStorage.setItem('arise_coach_nudge_dismissed_v1', todayKey);
-                            } catch {
-                              // ignore
-                            }
-                          }}
-                          className="min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-100 shrink-0 cursor-pointer"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    )}
+                    </div>
 
                     {/* Mobile AI Daily Plan Card (when generated) */}
                     {dailyPlan && (
@@ -5813,39 +5777,9 @@ export default function App() {
                     {/* Main 2-Column Balanced Workspace (Desktop 8/4, Mobile pure single stack) */}
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                       <div className="lg:col-span-8 space-y-4 min-w-0">
-                        {/* Quests vs Habits Sub-Tab Switcher inside Today */}
-                        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-800/80 pb-2">
-                          <div role="tablist" aria-label="Today view mode" className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              role="tab"
-                              aria-selected={todaySubTab === 'quests'}
-                              onClick={() => setTodaySubTab('quests')}
-                              className={`min-h-[38px] px-3.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                                todaySubTab === 'quests'
-                                  ? 'bg-sky-500/18 text-sky-100 border border-sky-400/35'
-                                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
-                              }`}
-                            >
-                              Quests ({pendingMainQuests.length + pendingSideQuests.length})
-                            </button>
-                            <button
-                              type="button"
-                              role="tab"
-                              aria-selected={todaySubTab === 'habits'}
-                              onClick={() => setTodaySubTab('habits')}
-                              className={`min-h-[38px] px-3.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                                todaySubTab === 'habits'
-                                  ? 'bg-sky-500/18 text-sky-100 border border-sky-400/35'
-                                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
-                              }`}
-                            >
-                              Habits ({activeHabitsCount})
-                            </button>
-                          </div>
-
-                          {todaySubTab === 'quests' && (
-                            <div className="flex items-center gap-1.5 overflow-x-auto ios-scroll-strip max-w-full">
+                        {/* Clean 7-day Date Strip inside Today */}
+                        <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
+                          <div className="flex items-center gap-1.5 overflow-x-auto ios-scroll-strip max-w-full">
                               {dateTabs.map((dt) => {
                                 const active = selectedDate === dt.key;
                                 const count = tasks.filter(
@@ -5884,11 +5818,9 @@ export default function App() {
                                 );
                               })}
                             </div>
-                          )}
                         </div>
 
-                        {todaySubTab === 'quests' ? (
-                          <QuestBoardSection
+                        <QuestBoardSection
                             layoutIdPrefix="today-quests"
                             hideInlineAdd
                             profile={profile}
@@ -5949,35 +5881,11 @@ export default function App() {
                             onCompleteSharedQuest={(item) => void handleCompleteSharedQuest(item)}
                             onDeleteSharedQuest={(itemId) => void handleDeleteSharedPartnerItem(itemId)}
                           />
-                        ) : (
-                          <RecurringHabitsModal
-                            open
-                            embedded
-                            onClose={() => {}}
-                            habits={habits}
-                            tasks={tasks}
-                            goals={goals}
-                            rota={rota}
-                            selectedDate={selectedDate}
-                            todayKey={todayKey}
-                            onSaveHabit={handleSaveHabit}
-                            onDeleteHabit={handleDeleteHabit}
-                            onCompleteHabitToday={handleCompleteHabitToday}
-                            isPaired={isPaired}
-                            partnerName={partnerName}
-                            currentUid={user?.uid ?? null}
-                            partnerUid={partnerUid}
-                            sharedHabits={sharedItems.filter((item) => item.kind === 'shared_habit')}
-                            onCreateSharedHabit={handleCreateSharedHabit}
-                            onCompleteSharedHabitToday={handleCompleteSharedHabitToday}
-                            onDeleteSharedHabit={handleDeleteSharedPartnerItem}
-                          />
-                        )}
                       </div>
 
-                      {/* Desktop Clean Right Rail: AI Daily Plan & Quick AI Workflows */}
-                      <aside className="hidden lg:block lg:col-span-4 space-y-4 sticky top-6">
-                        {dailyPlan ? (
+                      {/* Desktop Clean Right Rail: Active AI Plan & Open-Canvas Upcoming Capacity */}
+                      <aside className="hidden lg:block lg:col-span-4 space-y-6 sticky top-6">
+                        {dailyPlan && (
                           <TodayAiPlanCard
                             plan={dailyPlan}
                             tasks={tasks}
@@ -5994,75 +5902,27 @@ export default function App() {
                               }
                             }}
                           />
-                        ) : (
-                          <div className="rounded-2xl border border-slate-800/90 bg-[#080e1c] p-4 space-y-3">
-                            <div className="flex items-center gap-2">
-                              <Sparkles className="w-4 h-4 text-sky-300" />
-                              <h2 className="text-sm font-semibold text-slate-100">
-                                AI Assistant
-                              </h2>
-                            </div>
-                            <p className="text-xs text-slate-400 leading-relaxed">
-                              Schedule today around your shifts, optimize the next 2 weeks, or ask Co-Pilot to edit your quests and habits.
-                            </p>
-                            <div className="space-y-2">
-                              <button
-                                type="button"
-                                onClick={() => void handleGenerateDailyPlan()}
-                                disabled={dailyPlanLoading}
-                                className="w-full min-h-[42px] px-3.5 rounded-xl bg-sky-400 hover:bg-sky-300 disabled:opacity-50 text-slate-950 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                              >
-                                {dailyPlanLoading ? (
-                                  <Loader2 className="w-4 h-4 animate-spin" />
-                                ) : (
-                                  <CalendarClock className="w-4 h-4" />
-                                )}
-                                <span>Plan Today Around Shift</span>
-                              </button>
-                              <div className="grid grid-cols-2 gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => setAutoScheduleOpen(true)}
-                                  className="min-h-[40px] px-3 rounded-xl border border-violet-400/35 bg-violet-500/10 hover:bg-violet-500/18 text-violet-100 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                                >
-                                  <Wand2 className="w-3.5 h-3.5 text-violet-300" />
-                                  <span>Auto-Schedule</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setCoPilotInitialMode('coach');
-                                    setCoPilotOpen(true);
-                                  }}
-                                  className="min-h-[40px] px-3 rounded-xl border border-slate-700 bg-[#0b1222] hover:border-sky-400/40 text-slate-200 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                                >
-                                  <Sparkles className="w-3.5 h-3.5 text-sky-300" />
-                                  <span>Habit Coach</span>
-                                </button>
-                              </div>
-                            </div>
-                          </div>
                         )}
 
-                        {/* Compact Next 3 Days Shift Capacity */}
-                        <div className="rounded-2xl border border-slate-800/85 bg-[#080e1c] p-4 space-y-2.5">
+                        {/* Open-Canvas Next 3 Days Shift Capacity */}
+                        <div className="border-t border-slate-800/75 pt-4 space-y-3">
                           <div className="flex items-center justify-between">
-                            <h3 className="text-xs font-semibold text-slate-200">
+                            <h3 className="font-display text-sm font-semibold text-slate-100">
                               Upcoming Capacity
                             </h3>
                             <button
                               type="button"
                               onClick={() => setActiveTab('calendar')}
-                              className="text-[11px] font-medium text-sky-300 hover:text-sky-200 cursor-pointer"
+                              className="text-xs font-medium text-sky-300 hover:text-sky-200 cursor-pointer"
                             >
                               Calendar
                             </button>
                           </div>
-                          <div className="space-y-1.5">
+                          <div className="divide-y divide-slate-800/60">
                             {upcomingDays14.slice(0, 3).map((d) => (
                               <div
                                 key={d.dateKey}
-                                className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/75 bg-[#050912] px-3 py-2 text-xs tabular-nums"
+                                className="flex items-center justify-between gap-2 py-2.5 text-xs tabular-nums"
                               >
                                 <div className="min-w-0">
                                   <p className="font-medium text-slate-200 truncate">
@@ -6127,26 +5987,96 @@ export default function App() {
             exit={{ opacity: 0, y: -6, transition: tabExitTransition }}
             className="max-w-[1360px] mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-8 space-y-4 sm:space-y-6"
           >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <h1 className="font-display text-2xl font-bold text-slate-50 tracking-tight">
-                  Goals
-                </h1>
-                <p className="text-sm text-slate-400 mt-0.5">
-                  Track long-term goal completion bars and log real units done across broken-down daily quests.
-                </p>
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h1 className="font-display text-2xl font-bold text-slate-50 tracking-tight">
+                    Goals &amp; Habits
+                  </h1>
+                  <p className="text-sm text-slate-400 mt-0.5">
+                    {goalsHubTab === 'goals'
+                      ? 'Break long-term goals into daily steps and track progress.'
+                      : 'Build adaptive shift-safe habits with triggers and weekly reviews.'}
+                  </p>
+                </div>
+                {goalsHubTab === 'goals' && (
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.96 }}
+                    onClick={() => setPlannerOpen(true)}
+                    className="btn-primary inline-flex items-center gap-2 min-h-[42px] px-5 py-2 text-sm whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Create Goal</span>
+                  </motion.button>
+                )}
               </div>
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.96 }}
-                onClick={() => setPlannerOpen(true)}
-                className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-xl system-btn-primary font-semibold text-sm transition-all whitespace-nowrap shrink-0 cursor-pointer"
+
+              <div
+                role="tablist"
+                aria-label="Goals and Habits view"
+                className="flex items-center gap-2 border-b border-slate-800/80"
               >
-                <Plus className="w-4 h-4" />
-                <span>Create Goal</span>
-              </motion.button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={goalsHubTab === 'goals'}
+                  onClick={() => setGoalsHubTab('goals')}
+                  className={`min-h-[42px] px-3 sm:px-4 text-xs sm:text-sm font-medium whitespace-nowrap border-b-2 transition-colors cursor-pointer inline-flex items-center gap-2 ${
+                    goalsHubTab === 'goals'
+                      ? 'text-slate-50 font-semibold border-sky-400'
+                      : 'text-slate-400 border-transparent hover:text-slate-200'
+                  }`}
+                >
+                  <span>Goals</span>
+                  <span className="font-mono text-[11px] tabular-nums opacity-80">
+                    {goals.length}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={goalsHubTab === 'habits'}
+                  onClick={() => setGoalsHubTab('habits')}
+                  className={`min-h-[42px] px-3 sm:px-4 text-xs sm:text-sm font-medium whitespace-nowrap border-b-2 transition-colors cursor-pointer inline-flex items-center gap-2 ${
+                    goalsHubTab === 'habits'
+                      ? 'text-slate-50 font-semibold border-emerald-400'
+                      : 'text-slate-400 border-transparent hover:text-slate-200'
+                  }`}
+                >
+                  <span>Habits</span>
+                  <span className="font-mono text-[11px] tabular-nums opacity-80">
+                    {activeHabitsCount}
+                  </span>
+                </button>
+              </div>
             </div>
 
+            {goalsHubTab === 'habits' ? (
+              <RecurringHabitsModal
+                open
+                embedded
+                onClose={() => {}}
+                habits={habits}
+                tasks={tasks}
+                goals={goals}
+                rota={rota}
+                selectedDate={selectedDate}
+                todayKey={todayKey}
+                onSaveHabit={handleSaveHabit}
+                onDeleteHabit={handleDeleteHabit}
+                onCompleteHabitToday={handleCompleteHabitToday}
+                isPaired={isPaired}
+                partnerName={partnerName}
+                currentUid={user?.uid ?? null}
+                partnerUid={partnerUid}
+                sharedHabits={sharedItems.filter((item) => item.kind === 'shared_habit')}
+                onCreateSharedHabit={handleCreateSharedHabit}
+                onCompleteSharedHabitToday={handleCompleteSharedHabitToday}
+                onDeleteSharedHabit={handleDeleteSharedPartnerItem}
+              />
+            ) : (
+              <>
             {isPaired && user && partnerUid && partnerName && (
               <SharedGoalsSection
                 partnerName={partnerName}
@@ -6190,8 +6120,33 @@ export default function App() {
                   );
                   const pct = Math.min(100, Math.round((doneCount / totalCount) * 100));
                   const upcomingTasks = goalTasks.filter((t) => !t.completed);
+                  const overdueGoalTasks = upcomingTasks.filter((t) => t.scheduledDate < todayKey);
                   const immediateSteps = upcomingTasks.slice(0, 2);
                   const isScheduleExpanded = expandedGoalScheduleIds.includes(goal.id);
+
+                  const handleRepaceGoal = async () => {
+                    if (upcomingTasks.length === 0) return;
+                    const updates = upcomingTasks.map((st, idx) => ({
+                      taskId: st.id,
+                      scheduledDate: addDaysToDateKey(todayKey, idx),
+                    }));
+                    if (isCloudMode && user) {
+                      await rescheduleCloudTasks(user.uid, updates);
+                    } else {
+                      const map = new Map(updates.map((u) => [u.taskId, u.scheduledDate]));
+                      commitLocalSnapshot((prev) => ({
+                        ...prev,
+                        tasks: prev.tasks.map((t) =>
+                          map.has(t.id) ? { ...t, scheduledDate: map.get(t.id)! } : t
+                        ),
+                      }));
+                    }
+                    showToast(
+                      'Goal Re-paced',
+                      `Spread ${updates.length} remaining steps cleanly starting today.`,
+                      'info'
+                    );
+                  };
 
                   const formatGoalStepDate = (dateKey: string): string => {
                     if (dateKey === todayKey) return 'Today';
@@ -6229,8 +6184,8 @@ export default function App() {
                   return (
                     <div
                       key={goal.id}
-                      className={`system-panel rounded-2xl p-5 space-y-4 transition-opacity ${
-                        goal.paused ? 'opacity-80 border-slate-700/80' : ''
+                      className={`border-t border-slate-800/75 pt-5 space-y-3.5 transition-opacity ${
+                        goal.paused ? 'opacity-75' : ''
                       }`}
                     >
                       <div className="flex items-start justify-between gap-3">
@@ -6307,19 +6262,28 @@ export default function App() {
                           </button>
                         </div>
                       ) : (
-                        goalTasks.some((t) => !t.completed && t.scheduledDate < todayKey) && (
-                          <div className="rounded-xl border border-amber-500/35 bg-amber-950/20 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        overdueGoalTasks.length > 0 && (
+                          <div className="border-t border-amber-500/30 pt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
                             <span className="text-amber-200">
-                              {goalTasks.filter((t) => !t.completed && t.scheduledDate < todayKey).length} missed step(s) delaying progress
+                              {overdueGoalTasks.length} overdue step{overdueGoalTasks.length === 1 ? '' : 's'}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => void handleRestructureGoalNow(goal.id)}
-                              className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-lg border border-amber-400/50 bg-amber-500/15 hover:bg-amber-500/25 text-amber-100 font-semibold transition-colors cursor-pointer"
-                            >
-                              <RefreshCw className="w-3 h-3" />
-                              <span>Rebalance Plan</span>
-                            </button>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => void handleRepaceGoal()}
+                                className="btn-secondary min-h-[34px] px-3 text-xs text-sky-200 cursor-pointer"
+                              >
+                                Quick Re-pace
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleRestructureGoalNow(goal.id)}
+                                className="btn-secondary inline-flex items-center gap-1 min-h-[34px] px-3 text-xs text-amber-200 border-amber-400/40 cursor-pointer"
+                              >
+                                <RefreshCw className="w-3 h-3" />
+                                <span>AI Rebalance</span>
+                              </button>
+                            </div>
                           </div>
                         )
                       )}
@@ -6414,6 +6378,8 @@ export default function App() {
                   );
                 })}
               </div>
+            )}
+              </>
             )}
           </motion.section>
         )}
@@ -6515,44 +6481,15 @@ export default function App() {
 
             {profileHubTab === 'status' && (
               <div className="space-y-6 pb-20 md:pb-8">
-                <FullHunterCard
+                {/* Single Signature Hunter Hero + Open-Canvas RPG Dashboard */}
+                <HunterCommandBanner
                   profile={profile}
-                  tasks={tasks}
-                  goals={goals}
-                  todayCompletedCount={todayCompletedCount}
-                  todayTotalCount={todayAllTasks.length}
-                  isCloudMode={isCloudMode}
-                  authReady={authReady}
                   aiInFlight={aiInFlight}
                   aiQuotaReached={aiQuotaReached}
-                  pulsedStat={pulsedStat}
-                  onOpenProfile={() => setProfileHubTab('account')}
                   onRequestBriefing={handleRequestBriefing}
-                  onOpenEodCheckIn={handleQuickPushTest}
-                  onRunMonthlyEvaluation={() => void handleRunMonthlyEvaluationManual()}
-                  onSignIn={handleSignIn}
+                  onOpenNewGoal={() => setPlannerOpen(true)}
                   onOpenShare={() => setShareOpen(true)}
-                  onEquipTitle={(newTitle) =>
-                    void handleUpdateSettings({
-                      displayName: profile.displayName,
-                      equippedTitle: newTitle,
-                      avatarId: normalizeAvatarId(profile.avatarId),
-                      notificationPrefs: profile.notificationPrefs,
-                    })
-                  }
-                  onOpenPenaltyModal={() => setPenaltyModalOpen(true)}
                 />
-
-                {/* Full RPG Dashboard consolidated cleanly inside Profile → Status */}
-                <div className="space-y-5 pt-2 border-t border-slate-800/80">
-                  <HunterCommandBanner
-                    profile={profile}
-                    aiInFlight={aiInFlight}
-                    aiQuotaReached={aiQuotaReached}
-                    onRequestBriefing={handleRequestBriefing}
-                    onOpenNewGoal={() => setPlannerOpen(true)}
-                    onOpenShare={() => setShareOpen(true)}
-                  />
 
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
                     <div className="lg:col-span-7 space-y-4 sm:space-y-5">
@@ -6574,6 +6511,8 @@ export default function App() {
                             ).length
                           }
                           sharedTotalCount={sharedItems.length}
+                          claimed={isDuoBossClaimed}
+                          onClaimReward={handleClaimDuoBossReward}
                           onOpenPartnerHub={() => setActiveTab('partner')}
                         />
                       )}
@@ -6591,8 +6530,8 @@ export default function App() {
                         activeHabitsCount={activeHabitsCount}
                         onOpenCalendar={() => setActiveTab('calendar')}
                         onOpenHabits={() => {
-                          setTodaySubTab('habits');
-                          setActiveTab('today');
+                          setGoalsHubTab('habits');
+                          setActiveTab('goals');
                         }}
                       />
 
@@ -6609,6 +6548,21 @@ export default function App() {
                     pulsedStat={pulsedStat}
                     onOpenFullBreakdown={() => setProfileHubTab('progression')}
                   />
+
+                  {(() => {
+                    const gearPerks = computeActiveEquipmentBonuses(profile, goals);
+                    return (
+                      <div className="border-t border-slate-800/70 pt-4 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="text-slate-400">
+                          Active Gear &amp; Shadow Perks ({gearPerks.unlockedGearCount} gear ·{' '}
+                          {gearPerks.shadowCount} shadows)
+                        </span>
+                        <span className="font-mono text-sky-300 font-medium">
+                          {gearPerks.summaryLabel}
+                        </span>
+                      </div>
+                    );
+                  })()}
 
                   {(systemBriefing || briefingError) && (
                     <div
@@ -6662,7 +6616,6 @@ export default function App() {
                         />
                       )
                     )}
-                </div>
               </div>
             )}
 
@@ -6880,107 +6833,6 @@ export default function App() {
         }
       />
 
-      {/* Global Thumb-Zone Floating AI Co-Pilot & Quick-Add Controls */}
-      {!quickAddOpen &&
-        !coPilotOpen &&
-        !plannerOpen &&
-        !lightenDayOpen &&
-        !autoScheduleOpen &&
-        !shiftCalendarOpen &&
-        !eodModalOpen &&
-        !penaltyModalOpen && (
-          <>
-            {/* Mobile Floating Orb / Capsule mode: stay hidden until the orb is pressed, then slide out from its left side */}
-            {(mobileNavStyle === 'floating-orb' || mobileNavStyle === 'floating-capsule') && (
-              <AnimatePresence>
-                {mobileNavOpen && (
-                  <motion.div
-                    key="orb-side-actions"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    transition={{ duration: 0.14 }}
-                    className={`md:hidden fixed z-50 flex items-center gap-2.5 ${
-                      mobileNavStyle === 'floating-orb' ? 'h-[58px]' : 'h-11'
-                    }`}
-                    style={{
-                      right: mobileNavStyle === 'floating-orb' ? '86px' : '124px',
-                      bottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))',
-                    }}
-                  >
-                    <motion.button
-                      type="button"
-                      initial={{ opacity: 0, x: 56, scale: 0.72 }}
-                      animate={{ opacity: 1, x: 0, scale: 1 }}
-                      exit={{ opacity: 0, x: 42, scale: 0.76 }}
-                      transition={{ type: 'spring', stiffness: 440, damping: 32, delay: 0.05 }}
-                      whileTap={{ scale: 0.94 }}
-                      onClick={() => {
-                        setMobileNavOpen(false);
-                        setCoPilotInitialMode('chat');
-                        setCoPilotOpen(true);
-                      }}
-                      aria-label="Open AI Co-Pilot"
-                      className="min-h-[48px] px-3.5 rounded-2xl border border-violet-400/45 bg-[#0c1226]/95 backdrop-blur-md hover:border-violet-300/70 text-violet-100 shadow-[0_12px_30px_rgba(0,0,0,0.6)] inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
-                    >
-                      <Sparkles className="w-4 h-4 text-violet-300" />
-                      <span>AI</span>
-                    </motion.button>
-
-                    <motion.button
-                      type="button"
-                      initial={{ opacity: 0, x: 34, scale: 0.72 }}
-                      animate={{ opacity: 1, x: 0, scale: 1 }}
-                      exit={{ opacity: 0, x: 26, scale: 0.76 }}
-                      transition={{ type: 'spring', stiffness: 460, damping: 32, delay: 0.01 }}
-                      whileTap={{ scale: 0.92 }}
-                      onClick={() => {
-                        setMobileNavOpen(false);
-                        setQuickAddOpen(true);
-                      }}
-                      aria-label="Quick add quest, habit, or goal"
-                      className="w-[52px] h-[52px] rounded-2xl bg-sky-400 hover:bg-sky-300 text-slate-950 shadow-[0_12px_30px_rgba(56,189,248,0.38)] flex items-center justify-center transition-colors cursor-pointer"
-                    >
-                      <Plus className="w-6 h-6 stroke-[2.5]" />
-                    </motion.button>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            )}
-
-            {/* Desktop (and Mobile Bottom-Bar mode without orb): keep corner controls visible */}
-            <div
-              className={`${
-                mobileNavStyle === 'bottom-bar' ? 'flex' : 'hidden md:flex'
-              } fixed bottom-[78px] right-3.5 md:bottom-6 md:right-6 z-40 items-center gap-2.5`}
-            >
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.94 }}
-                onClick={() => {
-                  setCoPilotInitialMode('chat');
-                  setCoPilotOpen(true);
-                }}
-                aria-label="Open AI Co-Pilot"
-                className="min-h-[48px] px-3.5 rounded-2xl border border-violet-400/45 bg-[#0c1226]/95 backdrop-blur-md hover:border-violet-300/70 text-violet-100 shadow-[0_12px_30px_rgba(0,0,0,0.6)] inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
-              >
-                <Sparkles className="w-4 h-4 text-violet-300" />
-                <span>AI</span>
-              </motion.button>
-
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.92 }}
-                onClick={() => setQuickAddOpen(true)}
-                aria-label="Quick add quest, habit, or goal"
-                className="w-[52px] h-[52px] rounded-2xl bg-sky-400 hover:bg-sky-300 text-slate-950 shadow-[0_12px_30px_rgba(56,189,248,0.38)] flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <Plus className="w-6 h-6 stroke-[2.5]" />
-              </motion.button>
-            </div>
-          </>
-        )}
-
       <QuickAddSheet
         open={quickAddOpen}
         onClose={() => setQuickAddOpen(false)}
@@ -6991,17 +6843,11 @@ export default function App() {
         partnerName={partnerName}
         uid={user?.uid}
         onQuickAddQuest={handleQuickAddQuestFromBar}
-        onQuickAddHabit={handleQuickAddHabitFromBar}
-        onQuickAddGoal={handleQuickAddGoalFromBar}
-        onApplySmartCapture={handleApplySmartCapture}
-        onQuotaUpdated={(snap) =>
-          setAiQuota((prev) => ({
-            ...prev,
-            quotaUsed: snap.quotaUsed,
-            quotaRemaining: snap.quotaRemaining,
-            dailyLimit: snap.dailyLimit,
-          }))
-        }
+        onOpenGoalPlanner={() => setPlannerOpen(true)}
+        onOpenHabitsTab={() => {
+          setGoalsHubTab('habits');
+          setActiveTab('goals');
+        }}
       />
 
       <AICoPilotDrawer

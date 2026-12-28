@@ -1747,3 +1747,46 @@ export function deriveShadowArmy(
   return { shadows, lockedMilestones };
 }
 
+export interface ActiveEquipmentBonuses {
+  xpBonusPercent: number;
+  bonusRewardPoints: number;
+  unlockedGearCount: number;
+  shadowCount: number;
+  summaryLabel: string;
+}
+
+export function computeActiveEquipmentBonuses(
+  profile: HunterProfile,
+  goals: Goal[]
+): ActiveEquipmentBonuses {
+  const gear = getEquipmentCatalog(profile, goals, getTotalAttributeLevel(profile.attributes));
+  const unlockedGear = gear.filter((item) => item.unlocked);
+  const highTierGear = unlockedGear.filter(
+    (item) =>
+      item.rarity === 'Epic' ||
+      item.rarity === 'Legendary' ||
+      item.rarity === 'Monarch' ||
+      item.rarity === 'Rare'
+  );
+  const xpBonusPercent = Math.min(15, highTierGear.length * 3);
+
+  const { shadows } = deriveShadowArmy(profile, goals, []);
+  const bonusRewardPoints = Math.min(10, shadows.length * 2);
+
+  const parts: string[] = [];
+  if (xpBonusPercent > 0) parts.push(`+${xpBonusPercent}% Quest XP`);
+  if (bonusRewardPoints > 0) parts.push(`+${bonusRewardPoints} pts/quest`);
+
+  return {
+    xpBonusPercent,
+    bonusRewardPoints,
+    unlockedGearCount: unlockedGear.length,
+    shadowCount: shadows.length,
+    summaryLabel:
+      parts.length > 0
+        ? parts.join(' · ')
+        : 'Unlock Rare+ gear or Shadow Soldiers to activate passive quest bonuses',
+  };
+}
+
+

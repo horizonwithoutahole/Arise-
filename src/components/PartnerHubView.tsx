@@ -18,6 +18,7 @@ import {
   Repeat,
   Send,
   ShieldAlert,
+  Sparkles,
   Target,
   Trash2,
   Unlink,
@@ -157,6 +158,30 @@ export const PartnerHubView: React.FC<PartnerHubViewProps> = ({
   // Live Penalty Task sender
   const [liveTaskInput, setLiveTaskInput] = useState('');
   const [liveTaskBusy, setLiveTaskBusy] = useState(false);
+
+  const [nudgeSentLabel, setNudgeSentLabel] = useState<string | null>(null);
+  const [nudgeBusy, setNudgeBusy] = useState(false);
+
+  const handleQuickPartnerPing = async (kind: 'cheer' | 'nudge') => {
+    if (nudgeBusy || !partnerMember) return;
+    setNudgeBusy(true);
+    try {
+      const todayStr = new Date().toISOString().slice(0, 10);
+      await onAssignQuestToPartner({
+        title:
+          kind === 'cheer'
+            ? `Partner Cheer: Keep your ${partnerMember.currentStreak}d streak alive!`
+            : `Partner Nudge: Knock out one quick 5-min quest today`,
+        difficulty: 'E',
+        primaryStat: 'VIT',
+        scheduledDate: todayStr,
+      });
+      setNudgeSentLabel(kind === 'cheer' ? 'Cheer sent' : 'Nudge sent');
+      setTimeout(() => setNudgeSentLabel(null), 3000);
+    } finally {
+      setNudgeBusy(false);
+    }
+  };
 
   const shouldTick = Boolean(
     activeInvite || (partnerMember?.inPenaltyDimension && partnerMember.penaltyExpiresAt)
@@ -766,11 +791,11 @@ export const PartnerHubView: React.FC<PartnerHubViewProps> = ({
         </section>
       )}
 
-      {/* Partner Status Header Card */}
-      <section className="rounded-2xl border border-slate-800/85 bg-[#080d18] p-5 space-y-4">
+      {/* Partner Status Header */}
+      <section className="border-t border-slate-800/75 pt-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
-            <div className="w-14 h-14 rounded-2xl overflow-hidden border border-violet-400/40 bg-slate-950 shrink-0">
+            <div className="w-14 h-14 rounded-full overflow-hidden border border-violet-400/40 bg-[#060a14] shrink-0">
               <img
                 src={partnerAvatar.imagePath}
                 alt={partnerMember.displayName}
@@ -797,7 +822,25 @@ export const PartnerHubView: React.FC<PartnerHubViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={nudgeBusy}
+              onClick={() => void handleQuickPartnerPing('cheer')}
+              className="btn-secondary min-h-[38px] px-3.5 text-xs text-emerald-200 border-emerald-400/35 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-emerald-300" />
+              <span>{nudgeSentLabel === 'Cheer sent' ? 'Cheer sent!' : 'Send Cheer'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={nudgeBusy}
+              onClick={() => void handleQuickPartnerPing('nudge')}
+              className="btn-secondary min-h-[38px] px-3.5 text-xs text-sky-200 border-sky-400/35 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Send className="w-3.5 h-3.5 text-sky-300" />
+              <span>{nudgeSentLabel === 'Nudge sent' ? 'Nudge sent!' : 'Send Nudge'}</span>
+            </button>
             {!confirmUnpair ? (
               <button
                 type="button"

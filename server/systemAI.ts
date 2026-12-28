@@ -256,7 +256,7 @@ const LOOKUP_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 1000;
 const MAX_LOOKUP_CACHE_ENTRIES = 1500;
 
-const GEMINI_FLASH_MODEL = process.env.GEMINI_MODEL?.trim() || 'gemini-helium';
+const GEMINI_FLASH_MODEL = process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash';
 const GEMINI_LITE_MODEL = process.env.GEMINI_LITE_MODEL?.trim() || 'gemini-3.5-flash-lite';
 
 // Per-model circuit breaker so a rate-limited model (e.g. helium 20/day free cap) fails over in 0ms
